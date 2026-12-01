@@ -48,6 +48,17 @@ struct IslandRootView: View {
     }
 }
 
+private struct OutlookEmoji: View {
+    let indicator: WeeklyOutlook.CompactIndicator
+
+    var body: some View {
+        Text(indicator.emoji)
+            .font(.system(size: 12))
+            .frame(width: 16)
+            .accessibilityHidden(true)
+    }
+}
+
 struct NotchSummaryView: View {
     @ObservedObject var model: MetricsModel
     let leading: Bool
@@ -66,10 +77,8 @@ struct NotchSummaryView: View {
                     .font(IslandPalette.valueFont)
                     .foregroundStyle(leading ? IslandPalette.text :
                         IslandPalette.tone(model.quotaIsStale ? "warning" : model.snapshot?.field("weekly")?.tone ?? "text"))
-                if !leading, let outlook = model.weeklyOutlook, let status = outlook.shortStatus {
-                    Text(status)
-                        .font(.system(size: 11))
-                        .foregroundStyle(IslandPalette.tone(outlook.tone))
+                if let outlookIndicator {
+                    OutlookEmoji(indicator: outlookIndicator)
                 }
             }
             .padding(.horizontal, 4)
@@ -79,14 +88,25 @@ struct NotchSummaryView: View {
         .buttonStyle(.plain)
         .detailClickTarget(leading ? "usage-summary-leading" : "usage-summary-trailing", model: model)
         .accessibilityLabel(summaryLabel)
-        .help("Show usage details (\(GlobalShortcut.displayName))")
+        .help(summaryHelp)
         .preferredColorScheme(.dark)
+    }
+
+    private var outlookIndicator: WeeklyOutlook.CompactIndicator? {
+        leading ? nil : model.compactWeeklyOutlook
+    }
+
+    private var summaryHelp: String {
+        let action = "Show usage details (\(GlobalShortcut.displayName))"
+        guard let outlookIndicator else { return action }
+        return "\(outlookIndicator.label). \(action)"
     }
 
     private var summaryLabel: String {
         if leading { return "Show usage details. Today \(model.today) tokens. \(model.status)." }
-        let outlook = model.weeklyOutlook?.shortStatus.map { " Weekly outlook: \($0)." } ?? ""
-        return "Show usage details. Weekly \(model.weekly) remaining.\(outlook) \(model.status)."
+        let quota = model.weekly == "n/a" ? "Weekly quota not reported." : "Weekly \(model.weekly) remaining."
+        let outlook = outlookIndicator.map { "Weekly outlook: \($0.label)." } ?? "\(model.status)."
+        return "Show usage details. \(quota) \(outlook)"
     }
 }
 
@@ -121,7 +141,7 @@ struct ExpandedUsageView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(IslandPalette.positive)
                         Spacer()
-                        if model.quotaIsStale {
+                        if model.quotaIsStale && model.compactWeeklyOutlook != .stale {
                             Text("Quota stale").font(.system(size: 11))
                                 .foregroundStyle(IslandPalette.warning)
                         }
@@ -129,15 +149,7 @@ struct ExpandedUsageView: View {
                     ForEach(subscriptionFields) { field in
                         metricRow(field, stale: model.quotaIsStale)
                     }
-                    if let outlook = model.weeklyOutlook {
-                        VStack(alignment: .leading, spacing: 4) {
-                            metricRow(key: "weekly-outlook", caption: "Weekly outlook",
-                                      value: outlook.value ?? "Learning pace", tone: outlook.tone)
-                            Text(outlook.explanation)
-                                .font(.system(size: 11))
-                                .foregroundStyle(IslandPalette.caption)
-                        }
-                    }
+                    weeklyOutlookRow
                     if let credits = model.snapshot?.field("credits") {
                         metricRow(credits, stale: model.quotaIsStale)
                     }
@@ -149,7 +161,8 @@ struct ExpandedUsageView: View {
                     }
                 }
                 separator
-            } else if !extras.isEmpty {
+            } else if model.compactWeeklyOutlook != nil || !extras.isEmpty {
+                weeklyOutlookRow
                 ForEach(extras) { metricRow($0) }
                 separator
             }
@@ -277,24 +290,57 @@ struct ExpandedUsageView: View {
         Rectangle().fill(IslandPalette.separator).frame(height: 1)
     }
 
-    private func metricRow(_ field: MetricField, stale: Bool = false) -> some View {
-        let caption = field.key == "cost" ? "Estimated MTD cost" : field.key == "reset" ? "Weekly reset" : field.caption
-        return metricRow(key: field.key, caption: caption, value: field.value, tone: stale ? "warning" : field.tone)
+    @ViewBuilder
+    private var weeklyOutlookRow: some View {
+        if let indicator = model.compactWeeklyOutlook {
+            let outlook = (indicator == .stale || indicator == .unavailable) ? nil : model.weeklyOutlook
+            let tone = outlook?.tone ?? (indicator == .stale ? "warning" : "text")
+            VStack(alignment: .leading, spacing: 4) {
+                metricRow(key: "weekly-outlook", caption: "Weekly outlook") {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        OutlookEmoji(indicator: indicator)
+                        Text(indicator.title)
+                            .font(.system(size: 12))
+                            .foregroundStyle(IslandPalette.tone(tone))
+                        if let value = outlook?.value {
+                            metricValue(value, tone: tone)
+                                .padding(.leading, 4)
+                        }
+                    }
+                }
+                if let outlook {
+                    Text(outlook.explanation)
+                        .font(.system(size: 11))
+                        .foregroundStyle(IslandPalette.caption)
+                }
+            }
+        }
     }
 
-    private func metricRow(key: String, caption: String, value: String, tone: String) -> some View {
+    private func metricRow(_ field: MetricField, stale: Bool = false) -> some View {
+        let caption = field.key == "cost" ? "Estimated MTD cost" : field.key == "reset" ? "Weekly reset" : field.caption
+        return metricRow(key: field.key, caption: caption) {
+            metricValue(field.value, tone: stale ? "warning" : field.tone)
+        }
+    }
+
+    private func metricRow<Value: View>(key: String, caption: String, @ViewBuilder value: () -> Value) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             Text(caption).font(.system(size: 12)).foregroundStyle(IslandPalette.caption)
             Spacer(minLength: 8)
-            Text(value)
-                .font(IslandPalette.valueFont)
-                .monospacedDigit()
-                .foregroundStyle(IslandPalette.tone(tone))
-                .multilineTextAlignment(.trailing)
-                .fixedSize(horizontal: false, vertical: true)
+            value()
         }
         .accessibilityElement(children: .combine)
         .detailClickTarget("usage-details-metric-\(key)", model: model)
+    }
+
+    private func metricValue(_ value: String, tone: String) -> some View {
+        Text(value)
+            .font(IslandPalette.valueFont)
+            .monospacedDigit()
+            .foregroundStyle(IslandPalette.tone(tone))
+            .multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func resource(_ label: String, value: String) -> some View {

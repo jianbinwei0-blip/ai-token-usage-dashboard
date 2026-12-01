@@ -66,10 +66,29 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
     public let minutes: Int?
     public let value: String?
 
-    public var shortStatus: String? {
-        guard let minutes else { return nil }
-        if minutes < 0 { return "At risk" }
-        return minutes == 0 ? "Tight" : "On pace"
+    public enum CompactIndicator: Equatable, Sendable {
+        case onPace, tight, atRisk, learning, stale, unavailable
+
+        public var emoji: String { presentation.emoji }
+        public var title: String { presentation.title }
+        public var label: String { presentation.label }
+
+        private var presentation: (emoji: String, title: String, label: String) {
+            switch self {
+            case .onPace: return ("✅", "On pace", "Likely to have quota left at reset")
+            case .tight: return ("⏳", "Tight", "No clear buffer at reset")
+            case .atRisk: return ("⚠️", "At risk", "Likely to run out before reset")
+            case .learning: return ("🌱", "Learning pace", "Learning your pace from recent quota readings")
+            case .stale: return ("🕒", "Stale quota", "Quota reading is stale")
+            case .unavailable: return ("❔", "Forecast unavailable", "Forecast unavailable")
+            }
+        }
+    }
+
+    fileprivate var compactIndicator: CompactIndicator {
+        guard let minutes else { return .learning }
+        if minutes < 0 { return .atRisk }
+        return minutes == 0 ? .tight : .onPace
     }
 
     public var tone: String {
@@ -136,6 +155,19 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
               let weeklyOutlook, Double(weeklyOutlook.resetsAt) > now.timeIntervalSince1970,
               (weeklyOutlook.minutes == nil) == (weeklyOutlook.value == nil) else { return nil }
         return weeklyOutlook
+    }
+
+    public func compactWeeklyOutlook(at now: Date, collectionFailed: Bool = false) -> WeeklyOutlook.CompactIndicator? {
+        guard scope == "combined" || scope == "codex" else { return nil }
+        let reportHealth = effectiveHealth(at: now)
+        if reportHealth == "unavailable" { return .unavailable }
+        guard subscriptionState != "not_applicable" else { return nil }
+        if quotaIsStale(at: now) { return .stale }
+        if collectionFailed || reportHealth == "error" { return .unavailable }
+        if let outlook = activeWeeklyOutlook(at: now) { return outlook.compactIndicator }
+        // A known zero already tells the user the quota is exhausted.
+        if subscriptionState == "ok", field("weekly")?.tone == "error" { return nil }
+        return .unavailable
     }
 
     public var compactWeekly: String? {

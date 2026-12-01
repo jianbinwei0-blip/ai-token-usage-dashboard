@@ -221,8 +221,7 @@ def reset_credit_payload(subscription: object, *, scope: str) -> dict | None:
     return dict(available_count=available, expirations=expirations, details_complete=complete)
 
 
-def weekly_outlook_payload(subscription: object, now: dt.datetime) -> dict | None:
-    view = formatter.weekly_quota_view(subscription, now)
+def weekly_outlook_payload(view: dict) -> dict | None:
     if view["outlook_state"] not in {"ready", "learning"}:
         return None
     return dict(resets_at=view["resets_at"], minutes=view["outlook_minutes"], value=view["outlook"])
@@ -244,17 +243,18 @@ def payload(snapshot: dict | None, *, failed: bool = False,
                                             use_tmux_style=False, refresh_interval_minutes=5)
         health = formatter.effective_health(effective, now, refresh_interval_minutes=5)
         subscription = snapshot.get("subscription")
-        state = formatter.subscription_effective_state(subscription, now)
+        quota_view = formatter.weekly_quota_view(subscription, now)
+        scope = str(snapshot.get("scope") or "combined")
         message = "Collection failed. Showing only the cached information allowed by the existing formatter." if failed else None
         return dict(
             common, generated_at=snapshot.get("generated_at"), health=health,
-            subscription_state=state,
+            subscription_state=quota_view["state"],
             subscription_fetched_at=subscription.get("fetched_at") if isinstance(subscription, dict) else None,
-            weekly_outlook=weekly_outlook_payload(subscription, now) if health != "error" and snapshot.get("scope", "combined") in {"combined", "codex"} else None,
-            reset_credits=reset_credit_payload(subscription, scope=str(snapshot.get("scope") or "combined")),
+            weekly_outlook=weekly_outlook_payload(quota_view) if health != "error" and scope in {"combined", "codex"} else None,
+            reset_credits=reset_credit_payload(subscription, scope=scope),
             pricing_complete=bool((snapshot.get("quality") or {}).get("pricing_complete", True)),
             cost_explanation=formatter.cost_explanation(snapshot),
-            scope=str(snapshot.get("scope") or "combined"),
+            scope=scope,
             providers=[str(p) for p in snapshot.get("providers", [])],
             text=text, fields=fields_for_text(text), message=message,
         )

@@ -33,11 +33,12 @@ preserves the outlook; stale quota and a failed refresh suppress it even with
 cache supplies no outlook.
 
 Look for **Weekly outlook** (`usage-details-metric-weekly-outlook`) showing
-`1d 20h 40m` in the baseline expanded capture. In the warnings capture the row
-should be absent despite that same value in the fixture. The driver checks each
-`pstack-adapter.json` payload; visual review of the actual app captures is
-separate from the bridge assertions. Negative, zero and legacy variants are
-adapter-only.
+**✅ On pace** beside `1d 20h 40m` in the baseline expanded capture. In the
+warnings capture the row should show **🕒 Stale quota** with no duration, despite
+the fixture's forecast value. The driver checks each `pstack-adapter.json`
+payload; visual review of the actual app captures is separate from the bridge
+assertions. The standard native pass captures baseline and warnings; negative,
+zero and legacy variants are replayed by the bridge matrix.
 
 ## Gotchas
 

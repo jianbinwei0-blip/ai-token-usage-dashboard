@@ -39,6 +39,11 @@ final class MetricsModel: ObservableObject {
     var weeklyOutlook: WeeklyOutlook? {
         health == "error" ? nil : snapshot?.activeWeeklyOutlook(at: now)
     }
+    var compactWeeklyOutlook: WeeklyOutlook.CompactIndicator? {
+        guard !isLoading else { return nil }
+        guard let snapshot else { return .unavailable }
+        return snapshot.compactWeeklyOutlook(at: now, collectionFailed: bridgeError != nil)
+    }
 
     var status: String {
         switch health {

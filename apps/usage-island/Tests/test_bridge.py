@@ -129,10 +129,18 @@ class BridgeTests(unittest.TestCase):
 
     def test_signed_out_account_omits_quota_instead_of_inventing_it(self):
         self.snapshot["subscription"] = {"state": "not_applicable", "account_type": None}
-        fields = {f["key"]: f["value"] for f in self.result()["fields"]}
+        result = self.result()
+        self.assertEqual(result["subscription_state"], "not_applicable")
+        fields = {f["key"]: f["value"] for f in result["fields"]}
         self.assertNotIn("weekly", fields)
         self.assertNotIn("credits", fields)
         self.assertEqual(fields["today"], "8.6M")
+
+    def test_lookup_failure_without_account_is_not_signed_out(self):
+        self.snapshot["subscription"] = {"state": "unavailable", "account_type": None}
+        result = self.result()
+        self.assertEqual(result["subscription_state"], "unavailable")
+        self.assertIsNone(result["weekly_outlook"])
 
     def test_zero_and_low_quota_keep_numeric_meaning(self):
         for value, tone in [(0, "error"), (12, "warning"), (99, "positive")]:

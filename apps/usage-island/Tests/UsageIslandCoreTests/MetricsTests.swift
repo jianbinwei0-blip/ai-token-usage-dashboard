@@ -47,17 +47,59 @@ enum CoreChecks {
             ("weekly outlook preserves the sign and expires independently", {
                 let now = UsageSnapshot.date("2026-10-27T20:00:00Z")!
                 let reset = now.addingTimeInterval(600)
+                let resetEpoch = Int64(reset.timeIntervalSince1970)
                 var object = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as! [String: Any]
-                for (minutes, label, status) in [(2680, "1d 20h 40m", "On pace"), (-2680, "-1d 20h 40m", "At risk"), (0, "0m", "Tight")] {
-                    object["weekly_outlook"] = ["resets_at": Int64(reset.timeIntervalSince1970), "minutes": minutes, "value": label]
+                let cases = [
+                    (2680, "1d 20h 40m", "✅", "On pace", "Likely to have quota left at reset"),
+                    (0, "0m", "⏳", "Tight", "No clear buffer at reset"),
+                    (-2680, "-1d 20h 40m", "⚠️", "At risk", "Likely to run out before reset"),
+                ]
+                for (minutes, label, emoji, title, description) in cases {
+                    object["weekly_outlook"] = ["resets_at": resetEpoch, "minutes": minutes, "value": label]
                     let value = try UsageSnapshot.decode(JSONSerialization.data(withJSONObject: object))
+                    let indicator = value.compactWeeklyOutlook(at: now)
                     try check(value.activeWeeklyOutlook(at: now)?.value == label, "Signed duration changed")
-                    try check(value.activeWeeklyOutlook(at: now)?.shortStatus == status, "Compact outlook status changed")
+                    try check(indicator?.emoji == emoji && indicator?.title == title, "Wrong status for \(minutes) minutes")
+                    try check(indicator?.label == description, "Wrong plain-language outlook")
                     try check(value.activeWeeklyOutlook(at: reset) == nil, "Expired outlook is visible")
+                    try check(value.compactWeeklyOutlook(at: reset) == .unavailable, "Expired forecast still has a ready badge")
                 }
-                object["subscription_state"] = "stale"
-                let stale = try UsageSnapshot.decode(JSONSerialization.data(withJSONObject: object))
-                try check(stale.activeWeeklyOutlook(at: now) == nil, "Stale outlook is visible")
+            }),
+            ("compact badges distinguish learning, stale and unavailable outlooks", {
+                let now = UsageSnapshot.date("2026-10-27T20:00:00Z")!
+                let resetEpoch = Int64(now.addingTimeInterval(3_600).timeIntervalSince1970)
+                let base = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as! [String: Any]
+                func decode(_ updates: [String: Any]) throws -> UsageSnapshot {
+                    let object = base.merging(updates) { _, new in new }
+                    return try UsageSnapshot.decode(JSONSerialization.data(withJSONObject: object))
+                }
+                let forecast: [String: Any] = ["resets_at": resetEpoch, "minutes": 60, "value": "1h"]
+                let fresh = try decode(["weekly_outlook": forecast])
+                let learning = try decode(["weekly_outlook": ["resets_at": resetEpoch]])
+                let stale = try decode(["subscription_state": "stale", "weekly_outlook": forecast])
+                let unavailable = try decode(["subscription_state": "unavailable"])
+                let cases = [
+                    (learning, "🌱", "Learning pace", "Learning your pace from recent quota readings"),
+                    (stale, "🕒", "Stale quota", "Quota reading is stale"),
+                    (unavailable, "❔", "Forecast unavailable", "Forecast unavailable"),
+                ]
+                for (value, emoji, title, description) in cases {
+                    let indicator = value.compactWeeklyOutlook(at: now)
+                    try check(indicator?.emoji == emoji && indicator?.title == title, "Wrong status for \(title)")
+                    try check(indicator?.label == description, "Missing readable badge label")
+                    try check(value.activeWeeklyOutlook(at: now)?.value == nil, "An unavailable forecast has a numeric value")
+                }
+                try check(fresh.compactWeeklyOutlook(at: now.addingTimeInterval(901)) == .stale,
+                          "An aged quota reading must stop showing a ready forecast")
+                try check(fresh.compactWeeklyOutlook(at: now, collectionFailed: true) == .unavailable,
+                          "A failed refresh must not keep a ready badge")
+
+                let disabled = try decode(["subscription_state": "not_applicable"])
+                let missing = try decode(["health": "unavailable", "generated_at": NSNull(), "subscription_state": "not_applicable"])
+                let exhausted = try decode(["fields": [["key": "weekly", "caption": "Weekly", "value": "0% left", "tone": "error"]]])
+                try check(disabled.compactWeeklyOutlook(at: now) == nil, "Disabled quota should stay unbadged")
+                try check(missing.compactWeeklyOutlook(at: now) == .unavailable, "Missing cache should show unavailable")
+                try check(exhausted.compactWeeklyOutlook(at: now) == nil, "Known zero is not an unknown forecast")
             }),
             ("reset metadata is optional for legacy caches", {
                 let legacy = try snapshot()
