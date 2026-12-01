@@ -121,13 +121,15 @@ class HarnessContractsTests(unittest.TestCase):
                 ],
             )
 
+            # Keep the two providers on distinct local dates regardless of the host timezone.
+            claude_local = datetime(2026, 3, 2, 21)
             self._write_jsonl(
                 claude_root / "project-a" / "session.jsonl",
                 [
                     {
                         "requestId": "r-1",
                         "sessionId": "s-1",
-                        "timestamp": "2026-03-03T05:00:00Z",
+                        "timestamp": claude_local.astimezone(timezone.utc).isoformat(),
                         "message": {
                             "model": "claude-sonnet-4-6",
                             "usage": {
@@ -184,7 +186,7 @@ class HarnessContractsTests(unittest.TestCase):
             self.assertAlmostEqual(payload_first["providers"]["combined"]["total_cost_usd"], 0.00062185)
 
             combined_rows = dataset["providers"]["combined"]["rows"]
-            claude_day = datetime.fromisoformat("2026-03-03T05:00:00+00:00").astimezone().date().isoformat()
+            claude_day = claude_local.date().isoformat()
             self.assertEqual(
                 self._accounting_rows(combined_rows),
                 [
@@ -257,7 +259,7 @@ class HarnessContractsTests(unittest.TestCase):
                 [
                     {
                         "date": claude_day,
-                        "hour": datetime.fromisoformat("2026-03-03T05:00:00+00:00").astimezone().hour,
+                        "hour": claude_local.hour,
                         "sessions": 1,
                         "input_tokens": 10,
                         "output_tokens": 5,
