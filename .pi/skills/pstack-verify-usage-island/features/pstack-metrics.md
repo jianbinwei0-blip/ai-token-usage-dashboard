@@ -26,19 +26,21 @@ formatting. Require all bridge assertions and native smoke checks to pass.
 For weekly outlook, `pstack-bridge-matrix.json` retains each normalized
 subscription fixture and its packaged adapter payload. The baseline requires
 `2680` → `1d 20h 40m`; `weeklyOutlookVariants` adds `-2680` → `-1d 20h 40m`,
-`0` → `0m` (with quota still available), and a legacy cache with no forecast
-value. Values must carry the fixture's exact reset epoch. Usage staleness alone
+`0` → `0m` (with quota still available), a first reading that yields an early
+estimate, and an untouched window with no history and no numeric outlook. Values
+must carry the fixture's exact reset epoch. Usage staleness alone
 preserves the outlook; stale quota and a failed refresh suppress it even with
 `2680` in the fixture. The replay ledger records the failed invocation. Missing
 cache supplies no outlook.
 
 Look for **Weekly outlook** (`usage-details-metric-weekly-outlook`) showing
 **✅ On pace** beside `1d 20h 40m` in the baseline expanded capture. In the
-warnings capture the row should show **🕒 Stale quota** with no duration, despite
-the fixture's forecast value. The driver checks each `pstack-adapter.json`
-payload; visual review of the actual app captures is separate from the bridge
-assertions. The standard native pass captures baseline and warnings; negative,
-zero and legacy variants are replayed by the bridge matrix.
+early-outlook capture it should show **🧮 Early estimate** beside `14h 57m`.
+In the warnings capture it should show **🕒 Stale quota** with no duration,
+despite the fixture's forecast value. The driver checks each
+`pstack-adapter.json` payload; visual review of the actual app captures is separate
+from the bridge assertions. The negative, zero and no-history variants are
+replayed by the bridge matrix.
 
 ## Gotchas
 

@@ -26,6 +26,7 @@ CHATGPT_COLOR = "#7EE787"
 QUOTA_GOOD_COLOR = "#7EE787"
 QUOTA_WARNING_COLOR = "#F2CC60"
 QUOTA_CRITICAL_COLOR = "#FF7B72"
+WEEKLY_QUOTA_SECONDS = 7 * 86_400
 
 
 def _to_utc(now: dt.datetime | None) -> dt.datetime:
@@ -547,6 +548,16 @@ def canonical_weekly_window(subscription: Any) -> dict | None:
     return None
 
 
+def project_quota_outlook_minutes(remaining: int, elapsed: int, used: int, seconds_left: int) -> int | None:
+    if remaining <= 0 or elapsed <= 0 or used <= 0 or seconds_left <= 0:
+        return None
+    # (remaining / burn rate) - (time until reset), evaluated at the last reading.
+    # Integer arithmetic floors the magnitude to minutes without rounding artifacts.
+    difference = remaining * elapsed - seconds_left * used
+    minutes = abs(difference) // (60 * used)
+    return -minutes if difference < 0 else minutes
+
+
 def weekly_quota_view(subscription: Any, now: dt.datetime | None = None) -> dict:
     """Redacted display data shared by the web route and bundled Island bridge."""
     reference = _to_utc(now)
@@ -571,7 +582,7 @@ def weekly_quota_view(subscription: Any, now: dt.datetime | None = None) -> dict
         return view
     seconds_left = reset - reference.timestamp()
     # Keep a plausible elapsed reset distinguishable from an inactive window.
-    if reset <= 0 or seconds_left > 7 * 86_400:
+    if reset <= 0 or seconds_left > WEEKLY_QUOTA_SECONDS:
         return view
     view["resets_at"] = reset
     if seconds_left <= 0:
@@ -584,6 +595,18 @@ def weekly_quota_view(subscription: Any, now: dt.datetime | None = None) -> dict
     minutes = subscription.get("weekly_outlook_minutes")
     if type(minutes) is int:
         view.update(outlook_state="ready", outlook_minutes=minutes, outlook=format_signed_minutes(minutes))
+        return view
+
+    estimate = subscription.get("weekly_outlook_estimate_minutes")
+    if (type(estimate) is not int and type(window.get("remaining_percent")) is int
+            and 0 < remaining < 100 and not subscription.get("weekly_quota_replenished")):
+        # Bootstrap from used quota and the known start of the weekly window.
+        # This also works on a fresh cached snapshot without waiting for a lookup.
+        seconds_at_reading = reset - int(fetched.timestamp())
+        estimate = project_quota_outlook_minutes(remaining, WEEKLY_QUOTA_SECONDS - seconds_at_reading,
+                                                 100 - remaining, seconds_at_reading)
+    if type(estimate) is int:
+        view.update(outlook_state="provisional", outlook_minutes=estimate, outlook=format_signed_minutes(estimate))
     else:
         view["outlook_state"] = "learning"
     return view

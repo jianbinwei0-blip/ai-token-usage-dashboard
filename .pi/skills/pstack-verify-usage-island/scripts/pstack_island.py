@@ -30,7 +30,8 @@ STATE = "pstack-island-run.json"
 FIXTURES = REPO / ".pi/skills/pstack-verify-ai-token-usage-dashboard/scripts/pstack_verify.py"
 CHILDREN: dict[int, subprocess.Popen] = {}
 POSITIVE_OUTLOOK = (2680, "1d 20h 40m")
-OUTLOOK_VARIANTS = {"negative-outlook": (-2680, "-1d 20h 40m"), "zero-outlook": (0, "0m")}
+OUTLOOK_VARIANTS = {"negative-outlook": (-2680, "-1d 20h 40m"), "zero-outlook": (0, "0m"),
+                    "early-outlook": (897, "14h 57m"), "no-history-outlook": (None, None)}
 
 
 def save(path, value):
@@ -291,9 +292,14 @@ def scenario(state, name):
             {"count": 1, "expires_at": None, "does_not_expire": True},
             {"count": 1, "expires_at": None, "does_not_expire": False}],
     }
-    if name not in {"legacy-outlook", "zero-quota", "signed-out"}:
+    if name not in {"early-outlook", "no-history-outlook", "zero-quota", "signed-out"}:
         # Retain the positive input even in stale/error fixtures to test suppression.
         data["subscription"]["weekly_outlook_minutes"] = OUTLOOK_VARIANTS.get(name, POSITIVE_OUTLOOK)[0]
+    if name == "early-outlook":
+        reset = int((now + dt.timedelta(days=3, hours=22, minutes=49)).timestamp())
+        data["subscription"]["limits"][0]["secondary"].update(remaining_percent=60, resets_at=reset)
+    if name == "no-history-outlook":
+        data["subscription"]["limits"][0]["secondary"]["remaining_percent"] = 100
     if name in {"stale-usage", "warnings"}:
         data["generated_at"] = stamp(10)
     if name in {"stale-quota", "warnings"}:
@@ -317,11 +323,11 @@ def assert_weekly_outlook(name, fixture, payload):
     if name in {"stale-quota", "warnings", "collection-failure", "zero-quota", "signed-out", "missing", "malformed"}:
         assert outlook is None, f"{name}: unexpected weekly outlook {outlook!r}"
         return
-    if name == "legacy-outlook" and outlook is None:
-        return
-    minutes, value = (None, None) if name == "legacy-outlook" else OUTLOOK_VARIANTS.get(name, POSITIVE_OUTLOOK)
+    minutes, value = OUTLOOK_VARIANTS.get(name, POSITIVE_OUTLOOK)
     reset = fixture["subscription"]["limits"][0]["secondary"]["resets_at"]
     expected = {"resets_at": reset, "minutes": minutes, "value": value}
+    if name == "early-outlook":
+        expected["provisional"] = True
     assert outlook == expected, f"{name}: expected weekly outlook {expected!r}, got {outlook!r}"
     assert type(outlook["resets_at"]) is int and (minutes is None or type(outlook["minutes"]) is int), outlook
 
@@ -426,7 +432,8 @@ def doctor(run, state):
     payload = bridge(run)
     assert payload["generated_at"] == state["generatedAt"] and payload["health"] in {"ok", "stale"}
     assert info["health"] == payload["health"], "App and bundled adapter disagree on freshness"
-    assert info["status"] == ("Up to date" if state["case"] == "baseline" else "Cached usage is stale")
+    expected_status = "Cached usage is stale" if state["case"] == "warnings" else "Up to date"
+    assert info["status"] == expected_status, f"{state['case']}: expected {expected_status}, got {info['status']}"
     assert not (scratch(run) / "pstack-account-called").exists(), "Unexpected account invocation"
     env = environment(run)
     assert env["HOME"] == env["CFFIXED_USER_HOME"] == str(home(run))
@@ -470,7 +477,7 @@ def start():
 def matrix(run, state):
     doctor(run, state)
     results, variants = [], []
-    variant_names = [*OUTLOOK_VARIANTS, "legacy-outlook"]
+    variant_names = list(OUTLOOK_VARIANTS)
     ledger = run / "pstack-evidence/pstack-fixture-collector.jsonl"
     ledger_offset = ledger.stat().st_size if ledger.exists() else 0
     for name in ["baseline", "stale-usage", "stale-quota", "partial-pricing", "low-quota", "zero-quota",
@@ -545,7 +552,7 @@ def matrix(run, state):
 def native(run, state, *, preview=False):
     doctor(run, state)
     results = []
-    for name in ["baseline", "warnings"]:
+    for name in ["baseline", "early-outlook", "warnings"]:
         stop_owned(run, state)
         fixture = set_case(run, state, name)
         output = run / "pstack-evidence" / f"pstack-native-{name}-{time.time_ns()}"
@@ -582,9 +589,12 @@ def native(run, state, *, preview=False):
         assert (output / "expanded-preview.png").stat().st_size > 1000
         if name == "baseline":
             assert all(field_values(payload).get(k) == v for k, v in state["expectedFields"].items())
-        else:
+        elif name == "warnings":
             assert payload["health"] == "stale" and payload["subscription_state"] == "stale"
             assert not payload["pricing_complete"] and not payload["reset_credits"]["details_complete"]
+        else:
+            assert payload["health"] == payload["subscription_state"] == "ok"
+            assert field_values(payload)["weekly"] == "60% left"
         results.append({"case": name, "ok": True, "checks": len(checks), "evidence": str(output.relative_to(run)),
                         "coverage": "offscreen-and-locked-startup" if report["skipped"] else "interactive-smoke",
                         "skipped": report["skipped"], "suspended": info["suspended"]})

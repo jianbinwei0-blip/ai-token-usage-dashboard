@@ -23,7 +23,7 @@ warning expanded capture, not just the adapter output.
 
 ## Gotchas
 
-Only baseline and combined warnings get full UI smoke/captures; the other nine
-cases are adapter-level proof plus the existing real core checks, not nine UI
+Baseline, early outlook and combined warnings get full UI smoke/captures.
+Other cases are adapter-level proof plus the core checks, not separate UI
 journeys. Missing/failed data are not replaced by the real user's cache.
 Elapsed-time fixtures prove policy/rendering, not a ten/fifteen-minute wait.

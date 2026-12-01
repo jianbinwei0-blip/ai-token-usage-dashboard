@@ -172,21 +172,28 @@ try{
  actions.push({step:'pstack-reset',view});
  // Replay normalized quota at the HTTP boundary; existing real /recalc and the
  // default no-account policy remain in force. No provider is contacted.
- const quotaText=`(()=>{const text=id=>document.getElementById(id)?.textContent.trim();return {visible:!document.getElementById('weeklyQuota').hidden,
-   remaining:text('weeklyQuotaRemaining'),reset:text('weeklyQuotaReset'),outlook:text('weeklyQuotaOutlook')};})()`;
- for(const [sign,minutes,left,outlook] of [['positive',2680,60,'1d 20h 40m'],['negative',-2680,30,'-1d 20h 40m']]){
+ const quotaText=`(()=>{const el=id=>document.getElementById(id),outlook=el('weeklyQuotaOutlook');return {
+   visible:!el('weeklyQuota').hidden&&outlook.getClientRects().length>0,
+   remaining:el('weeklyQuotaRemaining').textContent.trim(),reset:el('weeklyQuotaReset').textContent.trim(),
+   outlook:outlook.textContent.trim(),tone:outlook.dataset.tone};})()`;
+ for(const [variant,minutes,left,outlook,tone] of [
+  ['provisional',2680,60,'1d 20h 40m','neutral'],
+  ['positive',2680,60,'1d 20h 40m','spare'],
+  ['negative',-2680,30,'-1d 20h 40m','short'],
+ ]){
+  const provisional=variant==='provisional',display=provisional?`Early estimate: ${outlook}`:outlook;
   quotaReplay={state:'ok',remaining_percent:left,reset:'3d 22h 49m',resets_at:Math.floor(Date.now()/1000)+341340,
-   outlook_state:'ready',outlook_minutes:minutes,outlook,daily_budget_percent:left/4};
+   outlook_state:provisional?'provisional':'ready',outlook_minutes:minutes,outlook,daily_budget_percent:left/4};
   const before=navigations;
   await send('Page.reload');
-  await until(`${readyExpression}&&document.getElementById('weeklyQuotaOutlook')?.textContent===${JSON.stringify(outlook)}`,
-   'weekly quota '+sign,()=>navigations>=before+2);
+  await until(`${readyExpression}&&document.getElementById('weeklyQuotaOutlook')?.textContent===${JSON.stringify(display)}`,
+   'weekly quota '+variant,()=>navigations>=before+2);
   const quota=await evaluate(quotaText);
-  assert.deepEqual(quota,{visible:true,remaining:`${left}%`,reset:'3d 22h 49m',outlook});
-  await choose('#usageProvider','pi');
+  assert.deepEqual(quota,{visible:true,remaining:`${left}%`,reset:'3d 22h 49m',outlook:display,tone});
+  await choose('#usageProvider',(await snapshot()).provider==='pi'?'combined':'pi');
   assert.deepEqual(await evaluate(quotaText),quota,'Account quota must not change with the token filter');
-  actions.push({step:'pstack-weekly-quota-'+sign,fixture:'normalized HTTP replay',quota});
-  await capture('pstack-weekly-quota-'+sign+'.png');
+  actions.push({step:'pstack-weekly-quota-'+variant,fixture:'normalized HTTP replay',quota});
+  await capture('pstack-weekly-quota-'+variant+'.png');
  }
  assert(network.length>0&&network.every(r=>r.status===200&&r.serverTiming),'Real browser refresh and timing evidence missing');
  assert.equal(errors.length,0,errors.join('\n'));assert.equal(doctor().ok,true);

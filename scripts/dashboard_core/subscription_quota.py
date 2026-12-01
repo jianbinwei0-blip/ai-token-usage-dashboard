@@ -17,10 +17,16 @@ from .chatgpt_subscription import (
     reconcile_chatgpt_subscription_usage,
 )
 from .storage import accounting_lock, atomic_write_text
-from .tmux_status import canonical_weekly_window, parse_iso_datetime
+from .tmux_status import (
+    WEEKLY_QUOTA_SECONDS,
+    canonical_weekly_window,
+    parse_iso_datetime,
+    project_quota_outlook_minutes,
+)
 
 _REFRESH_SECONDS = 300
-_LOOKBACK_SECONDS = 48 * 3_600
+_LOOKBACK_SECONDS = 3 * 86_400
+_MAX_SAMPLES = _LOOKBACK_SECONDS // _REFRESH_SECONDS + 1
 _MIN_SPAN_SECONDS = 6 * 3_600
 _MIN_USED_POINTS = 2
 _MAX_CACHE_BYTES = 256 * 1_024
@@ -38,6 +44,7 @@ def _failed_subscription(previous: dict | None, now: dt.datetime) -> dict:
         return _empty_subscription("unavailable", now)
     fallback = {**previous, "state": "stale", "last_attempted_at": now.isoformat()}
     fallback.pop("weekly_outlook_minutes", None)
+    fallback.pop("weekly_outlook_estimate_minutes", None)
     return reconcile_chatgpt_subscription_usage(fallback, previous, now=now)
 
 
@@ -79,54 +86,89 @@ def _read_cache(path: Path) -> dict:
     return payload
 
 
-def _minute_outlook(latest: list[int], earliest: list[int], reset: int) -> int | None:
-    elapsed = latest[0] - earliest[0]
-    used = earliest[1] - latest[1]
-    if elapsed < _MIN_SPAN_SECONDS or used < _MIN_USED_POINTS or latest[1] == 0:
+def _retained_history(previous: dict) -> dict:
+    return {key: previous[key] for key in ("resets_at", "samples", "prior_window", "replenished") if key in previous}
+
+
+def _recent_samples(record: dict, reset: int, timestamp: int) -> list[list[int]]:
+    prior = record.get("samples")
+    if not isinstance(prior, list):
+        return []
+    samples: list[list[int]] = []
+    cutoff = max(reset - WEEKLY_QUOTA_SECONDS, timestamp - _LOOKBACK_SECONDS)
+    latest_allowed = min(reset, timestamp)
+    for sample in prior:
+        if (not isinstance(sample, list) or len(sample) != 2 or
+                type(sample[0]) is not int or type(sample[1]) is not int or not 0 <= sample[1] <= 100):
+            return []
+        if sample[0] < cutoff:
+            continue
+        if sample[0] >= latest_allowed or (samples and (sample[0] <= samples[-1][0] or sample[1] > samples[-1][1])):
+            return []
+        samples.append(sample)
+    return samples
+
+
+def _measured_outlook(samples: list[list[int]], latest: list[int], reset: int) -> int | None:
+    if len(samples) < 2:
         return None
-    # (remaining / burn rate) - (time until reset), evaluated at the last reading.
-    # Integer arithmetic floors the magnitude to minutes without rounding artifacts.
-    difference = latest[1] * elapsed - (reset - latest[0]) * used
-    minutes = abs(difference) // (60 * used)
-    return -minutes if difference < 0 else minutes
+    elapsed = samples[-1][0] - samples[0][0]
+    used = samples[0][1] - samples[-1][1]
+    return project_quota_outlook_minutes(latest[1], elapsed, used, reset - latest[0])
 
 
 def _observe(subscription: dict, previous: dict, now: dt.datetime) -> dict:
     window = canonical_weekly_window(subscription)
     if subscription.get("state") != "ok" or not window or window.get("inferred"):
-        return {}
+        return _retained_history(previous)
     reset = window.get("resets_at")
     remaining = window.get("remaining_percent")
     fetched = parse_iso_datetime(subscription.get("fetched_at"))
     if type(reset) is not int or type(remaining) is not int or not fetched or not 0 <= remaining <= 100:
-        return {}
+        return _retained_history(previous)
     timestamp = int(fetched.timestamp())
-    if not (reset - 7 * 86_400 <= timestamp < reset) or not 0 <= (now - fetched).total_seconds() < _REFRESH_SECONDS:
-        return {}
-    samples: list[list[int]] = []
-    prior = previous.get("samples")
-    if previous.get("resets_at") == reset and isinstance(prior, list):
-        cutoff = max(reset - 7 * 86_400, timestamp - _LOOKBACK_SECONDS)
-        for sample in prior:
-            if (not isinstance(sample, list) or len(sample) != 2 or
-                    type(sample[0]) is not int or type(sample[1]) is not int or not 0 <= sample[1] <= 100):
-                samples.clear()
-                break
-            if sample[0] < cutoff:
-                continue
-            if sample[0] >= timestamp or (samples and (sample[0] <= samples[-1][0] or sample[1] > samples[-1][1])):
-                samples.clear()
-                break
-            samples.append(sample)
+    window_start = reset - WEEKLY_QUOTA_SECONDS
+    if not (window_start <= timestamp < reset) or not 0 <= (now - fetched).total_seconds() < _REFRESH_SECONDS:
+        return _retained_history(previous)
+
+    same_window = previous.get("resets_at") == reset
+    samples = _recent_samples(previous, reset, timestamp) if same_window else []
+    prior_window = previous.get("prior_window") if same_window else previous
+    replenished = same_window and previous.get("replenished") is True
     if samples and remaining > samples[-1][1]:
-        # An increase (e.g. a credit reset or plan change) invalidates the old pace.
+        # A mid-window refill invalidates both the previous pace and a full-window average.
         samples.clear()
+        prior_window = None
+        replenished = True
+
     latest = [timestamp, remaining]
-    samples = (samples + [latest])[-600:]
-    minutes = _minute_outlook(latest, samples[0], reset)
+    samples.append(latest)
+    samples = samples[-_MAX_SAMPLES:]
+    history = {"resets_at": reset, "samples": samples}
+    if replenished:
+        history["replenished"] = True
+        subscription["weekly_quota_replenished"] = True
+    minutes = _measured_outlook(samples, latest, reset)
     if minutes is not None:
-        subscription["weekly_outlook_minutes"] = minutes
-    return {"resets_at": reset, "samples": samples}
+        span = timestamp - samples[0][0]
+        used = samples[0][1] - remaining
+        if span >= _MIN_SPAN_SECONDS and used >= _MIN_USED_POINTS:
+            subscription["weekly_outlook_minutes"] = minutes
+        else:
+            subscription["weekly_outlook_estimate_minutes"] = minutes
+
+    # A previous completed window can seed an early estimate, never a ready
+    # forecast. Measure its decline separately so the reset isn't counted as use.
+    prior_reset = prior_window.get("resets_at") if isinstance(prior_window, dict) else None
+    if type(prior_reset) is int and prior_reset <= window_start:
+        prior_samples = _recent_samples(prior_window, prior_reset, timestamp)
+        if len(prior_samples) >= 2:
+            history["prior_window"] = {"resets_at": prior_reset, "samples": prior_samples}
+            if minutes is None:
+                estimate = _measured_outlook(prior_samples, latest, reset)
+                if estimate is not None:
+                    subscription["weekly_outlook_estimate_minutes"] = estimate
+    return history
 
 
 def get_subscription(
@@ -170,7 +212,9 @@ def get_subscription(
                                                            now=reference, include_account_key=True)
             except CodexAppServerError:
                 subscription = _failed_subscription(previous, reference)
-                entry.update({key: cache[key] for key in ("account_key", "resets_at", "samples") if key in cache})
+                if "account_key" in cache:
+                    entry["account_key"] = cache["account_key"]
+                entry.update(_retained_history(cache))
             else:
                 identity = current.pop("_account_key", None)
                 same_account = bool(identity and identity == cache.get("account_key"))

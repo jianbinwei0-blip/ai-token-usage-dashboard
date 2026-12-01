@@ -55,7 +55,7 @@ python3 "$H" bridge "$RUN"
 python3 "$H" native "$RUN"
 ```
 Bridge proves eleven account/freshness/failure cases and the real RAM/disk helper.
-Native runs baseline and warning fixtures through the existing in-app smoke:
+Native runs baseline, early outlook and warning fixtures through the in-app smoke:
 same-position wing clicks, detail clicks, actual Refresh dispatch, Escape,
 compact/expanded focus/anchoring on all connected displays, and hide/show.
 Locked/inactive sessions retain partial evidence but native returns BLOCKED (exit 2).
@@ -74,7 +74,7 @@ Refresh replay is not proof of real five-minute scheduling or live account acces
 Retained at $RUN/pstack-evidence/: build/test/sign logs, fixture ledger, independent
 collector proof, doctor, eleven-case adapter matrix, refresh-call ledger, resource
 results, and per-case pstack-native-*/ smoke JSON, fixture, adapter, diagnostics and
-own-view PNGs. Repeats append; failures remain failures. Inspect expanded-preview.png in both cases for values, warnings and clipping;
+own-view PNGs. Repeats append; failures remain failures. Inspect expanded-preview.png in each case for values, warnings and clipping;
 unlocked runs also retain expanded.png.
 Only synthetic AI/account amounts are shown; RAM/disk reflect this machine.
 

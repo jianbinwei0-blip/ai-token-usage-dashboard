@@ -65,9 +65,10 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
     public let resetsAt: Int64
     public let minutes: Int?
     public let value: String?
+    public let provisional: Bool?
 
     public enum CompactIndicator: Equatable, Sendable {
-        case onPace, tight, atRisk, learning, stale, unavailable
+        case onPace, tight, atRisk, provisional, learning, stale, unavailable
 
         public var emoji: String { presentation.emoji }
         public var title: String { presentation.title }
@@ -78,7 +79,8 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
             case .onPace: return ("✅", "On pace", "Likely to have quota left at reset")
             case .tight: return ("⏳", "Tight", "No clear buffer at reset")
             case .atRisk: return ("⚠️", "At risk", "Likely to run out before reset")
-            case .learning: return ("🌱", "Learning pace", "Learning your pace from recent quota readings")
+            case .provisional: return ("🧮", "Early estimate", "Early estimate based on available quota usage")
+            case .learning: return ("🌱", "Not enough history", "Not enough quota history yet")
             case .stale: return ("🕒", "Stale quota", "Quota reading is stale")
             case .unavailable: return ("❔", "Forecast unavailable", "Forecast unavailable")
             }
@@ -87,19 +89,20 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
 
     fileprivate var compactIndicator: CompactIndicator {
         guard let minutes else { return .learning }
+        if provisional == true { return .provisional }
         if minutes < 0 { return .atRisk }
         return minutes == 0 ? .tight : .onPace
     }
 
     public var tone: String {
-        minutes.map { $0 > 0 ? "positive" : "warning" } ?? "text"
+        guard provisional != true, let minutes else { return "text" }
+        return minutes > 0 ? "positive" : "warning"
     }
 
     public var explanation: String {
-        guard let minutes else { return "Not enough measured quota history yet." }
-        if minutes < 0 { return "Estimated time short at your recent pace." }
-        if minutes == 0 { return "No clear buffer at your recent pace." }
-        return "Estimated time to spare at your recent pace."
+        guard let minutes else { return "There isn’t enough recent quota usage to estimate a pace." }
+        let meaning = minutes < 0 ? "Estimated time short" : minutes == 0 ? "No clear buffer" : "Estimated time to spare"
+        return provisional == true ? "\(meaning), based on available quota usage." : "\(meaning) at your recent pace."
     }
 }
 

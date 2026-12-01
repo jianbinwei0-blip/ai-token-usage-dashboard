@@ -139,6 +139,7 @@ const readyQuota = {
   state: 'ok', remaining_percent: 60, reset: '3d 22h 49m', resets_at: Date.parse('2026-12-04T10:49:00Z') / 1000,
   outlook: '1d 20h 40m', outlook_minutes: 2680, outlook_state: 'ready', daily_budget_percent: 15.19,
 };
+const provisionalQuota = {...readyQuota, outlook_state: 'provisional'};
 const quotaReply = payload => ({ok: true, json: async () => payload});
 const quotaDashboard = fetch => dashboard({now: quotaNow, fetch, loadQuota: true, dataset: {providers: {
   codex: {rows: [row('2026-11-30')]}, pi: {rows: [row('2026-11-29')]},
@@ -165,6 +166,7 @@ test('weekly quota polls independently and renders the exact signed outlook and 
   assert.equal(el('Remaining').textContent, '60%');
   assert.equal(el('Reset').textContent, '3d 22h 49m');
   assert.equal(el('Outlook').textContent, '1d 20h 40m');
+  assert.equal(el('Outlook')['data-tone'], 'spare');
   assert.equal(el('Hint').hidden, false);
   assert.equal(el('Budget').textContent, 'Daily budget: 15.2% of weekly allowance per day.');
   app.evaluate('applyPresetRange("mtd"); applyProviderAndRefresh("pi");');
@@ -179,26 +181,60 @@ test('weekly quota polls independently and renders the exact signed outlook and 
   assert.deepEqual(requests, [request, request]);
   assert.equal(el('Reset').textContent, '3d 22h 48m');
   assert.equal(el('Outlook').textContent, '-1d 20h 40m');
+  assert.equal(el('Outlook')['data-tone'], 'short');
   assert.equal(el('Budget').hidden, true);
   assert.equal(app.reloads, 0);
 });
 
-test('weekly quota drops the forecast while learning or stale and hides when disabled', async () => {
-  const responses = [readyQuota, {...readyQuota, outlook_state: 'learning'}, {...readyQuota, state: 'stale'}, {...readyQuota, state: 'not_applicable'}];
+test('the first weekly quota response shows a neutral early estimate until a later poll is ready', async () => {
+  let payload = {...provisionalQuota, outlook: '-1d 20h 40m', outlook_minutes: -2680};
+  const app = quotaDashboard(async () => quotaReply(payload));
+  const el = id => app.elements.get(`weeklyQuota${id}`);
+  await app.tick();
+  assert.equal(el('').hidden, false);
+  assert.equal(el('Outlook').textContent, 'Early estimate: -1d 20h 40m');
+  assert.equal(el('Outlook')['data-tone'], 'neutral');
+  assert.equal(el('Notes').hidden, false);
+  assert.equal(el('Hint').hidden, false);
+  assert.match(el('Hint').textContent, /based on available quota usage.*update with more readings/i);
+  assert.match(el('Hint').textContent, /positive means quota to spare.*negative means running out before reset/);
+
+  payload = {...payload, outlook_state: 'ready'};
+  await runQuotaTimer(app);
+  assert.equal(el('Outlook').textContent, '-1d 20h 40m');
+  assert.equal(el('Outlook')['data-tone'], 'short');
+  assert.doesNotMatch(el('Hint').textContent, /update with more readings/);
+});
+
+test('weekly quota suppresses estimates for insufficient history, stale, exhausted, or disabled quota', async () => {
+  // Retain forecast fields to prove that the quota status takes precedence.
+  const responses = [
+    provisionalQuota,
+    {...provisionalQuota, outlook_state: 'learning'},
+    {...provisionalQuota, state: 'stale'},
+    {...provisionalQuota, remaining_percent: 0, daily_budget_percent: null},
+    {...provisionalQuota, state: 'not_applicable'},
+  ];
   const app = quotaDashboard(async () => quotaReply(responses.shift()));
   await app.tick();
   const el = id => app.elements.get(`weeklyQuota${id}`);
-  assert.equal(el('Outlook').textContent, '1d 20h 40m');
+  assert.equal(el('Outlook').textContent, 'Early estimate: 1d 20h 40m');
 
   await runQuotaTimer(app);
-  assert.match(el('Outlook').textContent, /learning/i);
+  assert.equal(el('Outlook').textContent, 'Not enough quota history yet');
   assert.equal(el('Hint').hidden, true);
   assert.equal(el('Budget').hidden, false);
 
   await runQuotaTimer(app);
-  assert.match(el('Outlook').textContent, /stale/i);
+  assert.equal(el('Outlook').textContent, 'Stale quota data');
   assert.equal(el('Remaining').textContent, '60% (last known)');
   assert.equal(el('Reset').textContent, 'Unavailable');
+  assert.equal(el('Notes').hidden, true);
+
+  await runQuotaTimer(app);
+  assert.equal(el('Outlook').textContent, 'Quota exhausted');
+  assert.equal(el('Remaining').textContent, '0%');
+  assert.equal(el('Reset').textContent, '3d 22h 49m');
   assert.equal(el('Notes').hidden, true);
 
   await runQuotaTimer(app);
@@ -206,20 +242,24 @@ test('weekly quota drops the forecast while learning or stale and hides when dis
   assert.equal(el('Outlook').textContent, 'Unavailable');
 });
 
-test('a displayed outlook expires at its reset without waiting for the next poll', async () => {
-  const reset = '2026-11-30T12:00:30Z';
-  const payload = {...readyQuota, reset: 'now', resets_at: Date.parse(reset) / 1000};
-  const app = quotaDashboard(async () => quotaReply(payload));
-  const outlook = app.elements.get('weeklyQuotaOutlook');
-  await app.tick();
-  assert.equal(outlook.textContent, '1d 20h 40m');
-  app.setNow(reset);
-  await runQuotaTimer(app, 30_000);
-  assert.match(outlook.textContent, /new quota window/i);
-  assert.equal(app.elements.get('weeklyQuotaReset').textContent, 'Reached');
-  await runQuotaTimer(app);
-  assert.match(outlook.textContent, /new quota window/i);
-});
+for (const [quota, initialOutlook] of [[readyQuota, '1d 20h 40m'], [provisionalQuota, 'Early estimate: 1d 20h 40m']]) {
+  test(`a ${quota.outlook_state} outlook expires at its reset without waiting for the next poll`, async () => {
+    const reset = '2026-11-30T12:00:30Z';
+    const payload = {...quota, reset: 'now', resets_at: Date.parse(reset) / 1000};
+    const app = quotaDashboard(async () => quotaReply(payload));
+    const outlook = app.elements.get('weeklyQuotaOutlook');
+    await app.tick();
+    assert.equal(outlook.textContent, initialOutlook);
+    app.setNow(reset);
+    await runQuotaTimer(app, 30_000);
+    assert.equal(outlook.textContent, 'Waiting for a new quota window');
+    assert.equal(outlook['data-tone'], 'neutral');
+    assert.equal(app.elements.get('weeklyQuotaReset').textContent, 'Reached');
+    assert.equal(app.elements.get('weeklyQuotaNotes').hidden, true);
+    await runQuotaTimer(app);
+    assert.equal(outlook.textContent, 'Waiting for a new quota window');
+  });
+}
 
 test('failed and timed-out quota polls remove the old outlook and retry', async () => {
   let failure;

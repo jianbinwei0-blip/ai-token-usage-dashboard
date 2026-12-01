@@ -14,7 +14,7 @@ Select another connected screen from More → Display.
 
 ## Driving it with pstack island harness
 
-Run native after doctor. Both baseline and warnings use the existing real-app
+Run native after doctor. Baseline, early outlook and warnings use the real-app
 smoke with measured wing/detail geometry and native mouse events. It captures
 compact/expanded views on every connected display, verifies top-centre anchoring,
 focus and Escape, and restores the original display compact even on failure.

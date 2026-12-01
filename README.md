@@ -124,7 +124,9 @@ The dashboard shows live Codex weekly subscription quota separately from the tok
 
 **Weekly outlook** is the estimated run-out time minus the reset time at your recent pace. If the reset is in `3d 22h 49m`, `1d 20h 40m` means that much estimated time to spare and `-1d 20h 40m` means that much time short. `0m` means no clear buffer. This is an estimate from measured quota changes, not a token-count conversion or quota that carries over.
 
-The two surfaces share Codex quota lookups on five-minute boundaries. Forecasts use up to 48 hours of readings from the same account and reset window, with at least six hours and two percentage points of observed use. New or stale readings with insufficient context do not produce a numeric forecast. The history is held locally in `tmp/chatgpt_quota.v1.*.json` under the shared runtime; it is separate from retained token history. Turn quota lookup off with `AI_USAGE_CHATGPT_USAGE=off`.
+The dashboard and Usage Island show a labeled **Early estimate** as soon as a fresh quota reading provides enough information. They use the change in quota over up to three days of recent readings from the same account. Right after a reset, they can use a pace measured within the previous window, without counting the reset itself as usage. With no usable recent pace, they estimate from the quota used so far this week. Once the current window has at least six hours and two percentage points of observed use within the last three days, the measured forecast takes over. No number is shown for stale or exhausted quota, or when there isn't enough usage to estimate a pace.
+
+The two surfaces share Codex quota lookups on five-minute boundaries. Quota history is held locally in `tmp/chatgpt_quota.v1.*.json` under the shared runtime, separate from retained token history. Turn quota lookup off with `AI_USAGE_CHATGPT_USAGE=off`.
 
 ## Tmux Status Line
 

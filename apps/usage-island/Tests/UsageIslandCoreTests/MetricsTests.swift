@@ -65,7 +65,30 @@ enum CoreChecks {
                     try check(value.compactWeeklyOutlook(at: reset) == .unavailable, "Expired forecast still has a ready badge")
                 }
             }),
-            ("compact badges distinguish learning, stale and unavailable outlooks", {
+            ("an early estimate keeps its sign without claiming confidence", {
+                let now = UsageSnapshot.date("2026-10-27T20:00:00Z")!
+                let reset = now.addingTimeInterval(3_600)
+                var object = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as! [String: Any]
+                object["weekly_outlook"] = [
+                    "resets_at": Int64(reset.timeIntervalSince1970), "minutes": -3120,
+                    "value": "-2d 4h", "provisional": true,
+                ]
+                let value = try UsageSnapshot.decode(JSONSerialization.data(withJSONObject: object))
+                let outlook = value.activeWeeklyOutlook(at: now)
+                try check(outlook?.value == "-2d 4h", "Early estimate lost the signed duration")
+                try check(outlook?.tone == "text", "Early estimate must not look like a measured warning")
+                try check(outlook?.explanation == "Estimated time short, based on available quota usage.",
+                          "Expanded details should explain the basis")
+                let indicator = value.compactWeeklyOutlook(at: now)
+                try check(indicator?.title == "Early estimate" && indicator?.label.contains("available quota usage") == true,
+                          "Early estimate should have a distinct visible and readable badge")
+                try check(value.compactWeeklyOutlook(at: now, collectionFailed: true) == .unavailable,
+                          "A failed refresh must not keep an early estimate")
+                try check(value.compactWeeklyOutlook(at: now.addingTimeInterval(901)) == .stale,
+                          "An aged quota reading must not keep an early estimate")
+                try check(value.activeWeeklyOutlook(at: reset) == nil, "Early estimate should expire at reset")
+            }),
+            ("compact badges distinguish not enough history, stale and unavailable outlooks", {
                 let now = UsageSnapshot.date("2026-10-27T20:00:00Z")!
                 let resetEpoch = Int64(now.addingTimeInterval(3_600).timeIntervalSince1970)
                 let base = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as! [String: Any]
@@ -79,7 +102,7 @@ enum CoreChecks {
                 let stale = try decode(["subscription_state": "stale", "weekly_outlook": forecast])
                 let unavailable = try decode(["subscription_state": "unavailable"])
                 let cases = [
-                    (learning, "🌱", "Learning pace", "Learning your pace from recent quota readings"),
+                    (learning, "🌱", "Not enough history", "Not enough quota history yet"),
                     (stale, "🕒", "Stale quota", "Quota reading is stale"),
                     (unavailable, "❔", "Forecast unavailable", "Forecast unavailable"),
                 ]
