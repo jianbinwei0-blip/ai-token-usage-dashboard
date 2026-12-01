@@ -74,8 +74,27 @@ class SubscriptionQuotaTests(unittest.TestCase):
                     view = weekly_quota_view(get_subscription(runtime, now=reference), reference)
                     if account_key != "fixture-account":
                         expected = None
-                    self.assertEqual(view["outlook_state"], "learning" if expected is None else "provisional")
+                    self.assertEqual(view["outlook_state"], "no_pace" if expected is None else "provisional")
                     self.assertEqual(view["outlook_minutes"], expected)
+
+    def test_early_estimate_keeps_a_supported_previous_pace_after_one_tick_of_use(self):
+        preceding_reset = int((NOW - dt.timedelta(hours=1)).timestamp())
+        reset = preceding_reset + 7 * 86_400
+        observations = [
+            (NOW - dt.timedelta(hours=48), 80, preceding_reset),
+            (NOW - dt.timedelta(hours=2), 40, preceding_reset),
+            (NOW, 100, reset),
+            (NOW + dt.timedelta(minutes=5), 99, reset),
+        ]
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+            side_effect=[reading(at, left, reset=window) for at, left, window in observations],
+        ):
+            for at, _, _ in observations:
+                view = weekly_quota_view(get_subscription(Path(directory), now=at), at)
+            self.assertEqual(view["outlook_state"], "provisional")
+            # 99 / (40 points / 46 hours), minus the time until reset.
+            self.assertEqual(view["outlook_minutes"], -3184)
 
     def test_same_window_observations_render_signed_minute_difference(self):
         for elapsed, previous, remaining, minutes, label in (
@@ -137,8 +156,9 @@ class SubscriptionQuotaTests(unittest.TestCase):
             ("another account", 20, reading(NOW, 60, account_key="different"), "provisional", 897),
             ("unknown account", 20, reading(NOW, 60, account_key=None), "provisional", 897),
             ("different reset", 20, reading(NOW, 60, reset=RESET + 86_400), "provisional", -2702),
-            ("below minimum hours", 5, reading(NOW, 60), "provisional", -3889),
-            ("below precision threshold", 20, reading(NOW, 69), "provisional", 77111),
+            ("below minimum hours", 5, reading(NOW, 60), "provisional", 897),
+            ("below precision threshold", 20, reading(NOW, 69), "provisional", 4084),
+            ("one five-minute tick", 1 / 12, reading(NOW, 69), "provisional", 4084),
             ("outside lookback", 73, reading(NOW, 60), "provisional", 897),
             ("exhausted", 20, reading(NOW, 0), "unavailable", None),
         ):
@@ -163,14 +183,28 @@ class SubscriptionQuotaTests(unittest.TestCase):
             runtime = Path(directory)
             get_subscription(runtime, now=start)
             view = weekly_quota_view(get_subscription(runtime, now=NOW), NOW)
-            self.assertEqual(view["outlook_state"], "learning")
+            self.assertEqual(view["outlook_state"], "no_pace")
             self.assertIsNone(view["outlook"])
+            self.assertAlmostEqual(view["daily_budget_percent"], 95 * 86_400 / (RESET - NOW.timestamp()))
             view = weekly_quota_view(get_subscription(runtime, now=shortly_after), shortly_after)
             self.assertEqual(view["outlook_state"], "provisional")
             self.assertEqual(view["outlook_minutes"], -5214)
             view = weekly_quota_view(get_subscription(runtime, now=mature), mature)
             self.assertEqual(view["outlook_state"], "ready")
             self.assertIsNotNone(view["outlook"])
+
+    def test_refill_after_the_lookback_still_invalidates_the_week_to_date_rate(self):
+        earlier = NOW - dt.timedelta(days=3, minutes=30)
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+            side_effect=[reading(earlier, 65), reading(NOW, 95)],
+        ):
+            runtime = Path(directory)
+            get_subscription(runtime, now=earlier)
+            view = weekly_quota_view(get_subscription(runtime, now=NOW), NOW)
+            self.assertEqual(view["outlook_state"], "no_pace")
+            self.assertIsNone(view["outlook_minutes"])
+            self.assertIsNotNone(view["daily_budget_percent"])
 
     def test_zero_difference_is_not_missing_or_negative_zero(self):
         start = NOW - dt.timedelta(seconds=113780)

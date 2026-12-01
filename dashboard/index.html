@@ -2501,12 +2501,15 @@
         const provisional = outlook_state === "provisional";
         const forecast = current && !exhausted && (outlook_state === "ready" || provisional)
           && typeof outlook === "string" && outlook.trim() ? outlook : null;
-        const hasBudget = current && Number.isFinite(daily_budget_percent);
+        const noPace = current && !exhausted && (outlook_state === "no_pace" || outlook_state === "learning");
+        const dailyBudget = current && !exhausted && Number.isFinite(daily_budget_percent)
+          && daily_budget_percent > 0 && daily_budget_percent <= 100
+          ? `${daily_budget_percent.toLocaleString("en-US", {maximumFractionDigits: 1})}%` : null;
         const outlookText = forecast ? (provisional ? `Early estimate: ${forecast}` : forecast)
           : state === "stale" ? "Stale quota data"
           : expired ? "Waiting for a new quota window"
           : exhausted ? "Quota exhausted"
-          : current && outlook_state === "learning" ? "Not enough quota history yet"
+          : noPace ? (dailyBudget ? `Daily budget: ${dailyBudget} / day` : "No pace estimate")
           : "Unavailable";
 
         panel.hidden = state === "not_applicable";
@@ -2517,13 +2520,15 @@
         if (outlookValue.textContent !== outlookText) outlookValue.textContent = outlookText;
         outlookValue.setAttribute("data-tone", forecast && !provisional && Number.isInteger(outlook_minutes)
           ? (outlook_minutes > 0 ? "spare" : "short") : "neutral");
-        notes.hidden = !forecast && !hasBudget;
-        hint.hidden = !forecast;
-        hint.textContent = !forecast ? "" : provisional ? provisionalHint : signHint;
-        budget.hidden = !hasBudget;
-        budget.textContent = hasBudget
-          ? `Daily budget: ${daily_budget_percent.toLocaleString("en-US", {maximumFractionDigits: 1})}% of weekly allowance per day.`
-          : "";
+        const note = forecast ? (provisional ? provisionalHint : signHint)
+          : noPace ? (dailyBudget ? "Share of your full weekly quota to use per day until reset."
+            : "No measured quota drop to forecast from yet.") : "";
+        const budgetNote = dailyBudget && !noPace ? `Daily budget: ${dailyBudget} of weekly allowance per day.` : "";
+        notes.hidden = !note && !budgetNote;
+        hint.hidden = !note;
+        hint.textContent = note;
+        budget.hidden = !budgetNote;
+        budget.textContent = budgetNote;
 
         // The last forecast stops applying at the reset, even between polls.
         if (current) resetTimer = window.setTimeout(() => render(quota), Math.min(untilReset, 2_147_483_647));

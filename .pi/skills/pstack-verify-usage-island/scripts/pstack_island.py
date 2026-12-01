@@ -328,6 +328,9 @@ def assert_weekly_outlook(name, fixture, payload):
     expected = {"resets_at": reset, "minutes": minutes, "value": value}
     if name == "early-outlook":
         expected["provisional"] = True
+    if name == "no-history-outlook":
+        read_at = dt.datetime.fromisoformat(payload["read_at"]).timestamp()
+        expected["daily_budget_percent"] = 100 * 86_400 / (reset - read_at)
     assert outlook == expected, f"{name}: expected weekly outlook {expected!r}, got {outlook!r}"
     assert type(outlook["resets_at"]) is int and (minutes is None or type(outlook["minutes"]) is int), outlook
 
@@ -552,7 +555,7 @@ def matrix(run, state):
 def native(run, state, *, preview=False):
     doctor(run, state)
     results = []
-    for name in ["baseline", "early-outlook", "warnings"]:
+    for name in ["baseline", "early-outlook", "no-history-outlook", "warnings"]:
         stop_owned(run, state)
         fixture = set_case(run, state, name)
         output = run / "pstack-evidence" / f"pstack-native-{name}-{time.time_ns()}"
@@ -594,7 +597,7 @@ def native(run, state, *, preview=False):
             assert not payload["pricing_complete"] and not payload["reset_credits"]["details_complete"]
         else:
             assert payload["health"] == payload["subscription_state"] == "ok"
-            assert field_values(payload)["weekly"] == "60% left"
+            assert field_values(payload)["weekly"] == ("60% left" if name == "early-outlook" else "100% left")
         results.append({"case": name, "ok": True, "checks": len(checks), "evidence": str(output.relative_to(run)),
                         "coverage": "offscreen-and-locked-startup" if report["skipped"] else "interactive-smoke",
                         "skipped": report["skipped"], "suspended": info["suspended"]})

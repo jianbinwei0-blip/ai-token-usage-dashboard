@@ -206,11 +206,13 @@ test('the first weekly quota response shows a neutral early estimate until a lat
   assert.doesNotMatch(el('Hint').textContent, /update with more readings/);
 });
 
-test('weekly quota suppresses estimates for insufficient history, stale, exhausted, or disabled quota', async () => {
+test('weekly quota uses the daily budget without a pace and suppresses stale or exhausted estimates', async () => {
   // Retain forecast fields to prove that the quota status takes precedence.
   const responses = [
     provisionalQuota,
-    {...provisionalQuota, outlook_state: 'learning'},
+    {...provisionalQuota, outlook_state: 'no_pace'},
+    {...provisionalQuota, outlook_state: 'learning', daily_budget_percent: null,
+      reset: '12h', resets_at: (Date.parse(quotaNow) + 43_200_000) / 1000},
     {...provisionalQuota, state: 'stale'},
     {...provisionalQuota, remaining_percent: 0, daily_budget_percent: null},
     {...provisionalQuota, state: 'not_applicable'},
@@ -221,9 +223,15 @@ test('weekly quota suppresses estimates for insufficient history, stale, exhaust
   assert.equal(el('Outlook').textContent, 'Early estimate: 1d 20h 40m');
 
   await runQuotaTimer(app);
-  assert.equal(el('Outlook').textContent, 'Not enough quota history yet');
-  assert.equal(el('Hint').hidden, true);
-  assert.equal(el('Budget').hidden, false);
+  assert.equal(el('Outlook').textContent, 'Daily budget: 15.2% / day');
+  assert.equal(el('Outlook')['data-tone'], 'neutral');
+  assert.match(el('Hint').textContent, /full weekly quota.*until reset/);
+  assert.equal(el('Budget').hidden, true);
+
+  await runQuotaTimer(app);
+  assert.equal(el('Outlook').textContent, 'No pace estimate');
+  assert.match(el('Hint').textContent, /no measured quota drop/i);
+  assert.equal(el('Budget').hidden, true);
 
   await runQuotaTimer(app);
   assert.equal(el('Outlook').textContent, 'Stale quota data');

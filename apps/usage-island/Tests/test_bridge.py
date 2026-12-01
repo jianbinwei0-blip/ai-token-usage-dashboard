@@ -91,6 +91,17 @@ class BridgeTests(unittest.TestCase):
         subscription["state"] = "stale"
         self.assertIsNone(self.result()["weekly_outlook"])
 
+    def test_daily_budget_is_available_without_a_quota_pace(self):
+        week = self.snapshot["subscription"]["limits"][0]["secondary"]
+        reset = int((self.now + dt.timedelta(days=4)).timestamp())
+        week.update(resets_at=reset, remaining_percent=100)
+        self.assertEqual(self.result()["weekly_outlook"],
+                         {"resets_at": reset, "minutes": None, "value": None, "daily_budget_percent": 25})
+        self.assertIsNone(self.result(failed=True)["weekly_outlook"])
+        soon = int((self.now + dt.timedelta(hours=12)).timestamp())
+        week["resets_at"] = soon
+        self.assertEqual(self.result()["weekly_outlook"], {"resets_at": soon, "minutes": None, "value": None})
+
     def test_cost_sources_explain_the_same_scoped_canonical_coverage(self):
         self.snapshot["range"].update({"from": "2026-10-01", "to": "2026-10-26"})
         self.snapshot["quality"].update({"pricing_version": "fixture-rate-card", "cost_sources": {

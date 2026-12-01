@@ -9,9 +9,10 @@ refresh timing, and a real rendered page rather than stale template values.
 - pstack-refresh recalculates through the real HTTP route and reloads the page.
 - pstack-timing exposes Server-Timing and visible refresh state.
 - pstack-runtime preserves the tracked HTML template while writing owned caches.
-- The same browser pass verifies a neutral, visibly labeled early estimate and
-  exact positive and negative ready outlooks beside the minute-level reset,
-  independent of the token provider filter. These responses replay synthetic
+- The same browser pass verifies a neutral early estimate, positive and negative
+  ready outlooks, and a daily budget when there is no measurable pace. The
+  minute-level reset and outlook are independent of the token provider filter.
+  These responses replay synthetic
   normalized quota at the HTTP boundary; `/recalc` remains real and provider
   account access remains disabled.
 

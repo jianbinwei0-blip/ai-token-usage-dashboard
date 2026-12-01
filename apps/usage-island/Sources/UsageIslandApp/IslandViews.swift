@@ -302,7 +302,7 @@ struct ExpandedUsageView: View {
                         Text(indicator.title)
                             .font(.system(size: 12))
                             .foregroundStyle(IslandPalette.tone(tone))
-                        if let value = outlook?.value {
+                        if let value = outlook?.value ?? outlook?.dailyBudgetLabel {
                             metricValue(value, tone: tone)
                                 .padding(.leading, 4)
                         }

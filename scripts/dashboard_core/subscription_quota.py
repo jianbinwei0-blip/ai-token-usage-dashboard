@@ -22,6 +22,7 @@ from .tmux_status import (
     canonical_weekly_window,
     parse_iso_datetime,
     project_quota_outlook_minutes,
+    weekly_window_usage,
 )
 
 _REFRESH_SECONDS = 300
@@ -90,6 +91,11 @@ def _retained_history(previous: dict) -> dict:
     return {key: previous[key] for key in ("resets_at", "samples", "prior_window", "replenished") if key in previous}
 
 
+def _valid_sample(sample: object) -> bool:
+    return (isinstance(sample, list) and len(sample) == 2 and
+            type(sample[0]) is int and type(sample[1]) is int and 0 <= sample[1] <= 100)
+
+
 def _recent_samples(record: dict, reset: int, timestamp: int) -> list[list[int]]:
     prior = record.get("samples")
     if not isinstance(prior, list):
@@ -98,8 +104,7 @@ def _recent_samples(record: dict, reset: int, timestamp: int) -> list[list[int]]
     cutoff = max(reset - WEEKLY_QUOTA_SECONDS, timestamp - _LOOKBACK_SECONDS)
     latest_allowed = min(reset, timestamp)
     for sample in prior:
-        if (not isinstance(sample, list) or len(sample) != 2 or
-                type(sample[0]) is not int or type(sample[1]) is not int or not 0 <= sample[1] <= 100):
+        if not _valid_sample(sample):
             return []
         if sample[0] < cutoff:
             continue
@@ -109,12 +114,14 @@ def _recent_samples(record: dict, reset: int, timestamp: int) -> list[list[int]]
     return samples
 
 
-def _measured_outlook(samples: list[list[int]], latest: list[int], reset: int) -> int | None:
-    if len(samples) < 2:
-        return None
-    elapsed = samples[-1][0] - samples[0][0]
-    used = samples[0][1] - samples[-1][1]
-    return project_quota_outlook_minutes(latest[1], elapsed, used, reset - latest[0])
+def _sample_usage(samples: list[list[int]]) -> tuple[int, int]:
+    if not samples:
+        return 0, 0
+    return samples[-1][0] - samples[0][0], samples[0][1] - samples[-1][1]
+
+
+def _supports_rate(elapsed: int, used: int) -> bool:
+    return elapsed >= _MIN_SPAN_SECONDS and used >= _MIN_USED_POINTS
 
 
 def _observe(subscription: dict, previous: dict, now: dt.datetime) -> dict:
@@ -135,8 +142,11 @@ def _observe(subscription: dict, previous: dict, now: dt.datetime) -> dict:
     samples = _recent_samples(previous, reset, timestamp) if same_window else []
     prior_window = previous.get("prior_window") if same_window else previous
     replenished = same_window and previous.get("replenished") is True
-    if samples and remaining > samples[-1][1]:
-        # A mid-window refill invalidates both the previous pace and a full-window average.
+    stored = previous.get("samples")
+    previous_sample = stored[-1] if same_window and isinstance(stored, list) and stored else None
+    if (_valid_sample(previous_sample) and window_start <= previous_sample[0] < timestamp
+            and remaining > previous_sample[1]):
+        # Even a reading too old to set the pace can reveal a mid-window refill.
         samples.clear()
         prior_window = None
         replenished = True
@@ -148,26 +158,33 @@ def _observe(subscription: dict, previous: dict, now: dt.datetime) -> dict:
     if replenished:
         history["replenished"] = True
         subscription["weekly_quota_replenished"] = True
-    minutes = _measured_outlook(samples, latest, reset)
-    if minutes is not None:
-        span = timestamp - samples[0][0]
-        used = samples[0][1] - remaining
-        if span >= _MIN_SPAN_SECONDS and used >= _MIN_USED_POINTS:
-            subscription["weekly_outlook_minutes"] = minutes
-        else:
-            subscription["weekly_outlook_estimate_minutes"] = minutes
-
-    # A previous completed window can seed an early estimate, never a ready
-    # forecast. Measure its decline separately so the reset isn't counted as use.
+    # Measure the previous window separately so its reset isn't counted as use.
+    prior_usage = (0, 0)
     prior_reset = prior_window.get("resets_at") if isinstance(prior_window, dict) else None
     if type(prior_reset) is int and prior_reset <= window_start:
         prior_samples = _recent_samples(prior_window, prior_reset, timestamp)
         if len(prior_samples) >= 2:
             history["prior_window"] = {"resets_at": prior_reset, "samples": prior_samples}
-            if minutes is None:
-                estimate = _measured_outlook(prior_samples, latest, reset)
-                if estimate is not None:
-                    subscription["weekly_outlook_estimate_minutes"] = estimate
+            prior_usage = _sample_usage(prior_samples)
+
+    recent_usage = _sample_usage(samples)
+    measured = _supports_rate(*recent_usage)
+    seconds_left = reset - timestamp
+    if measured:
+        elapsed, used = recent_usage
+    else:
+        # Don't extrapolate a brief or one-point drop over the rest of the week
+        # when a more substantial same-account rate is available.
+        window_usage = (0, 0) if replenished else weekly_window_usage(remaining, seconds_left)
+        evidence = (recent_usage, window_usage, prior_usage)
+        elapsed, used = max(
+            (usage for usage in evidence if usage[0] > 0 and usage[1] > 0),
+            key=lambda usage: (_supports_rate(*usage), usage), default=(0, 0),
+        )
+    minutes = project_quota_outlook_minutes(remaining, elapsed, used, seconds_left)
+    if minutes is not None:
+        key = "weekly_outlook_minutes" if measured else "weekly_outlook_estimate_minutes"
+        subscription[key] = minutes
     return history
 
 

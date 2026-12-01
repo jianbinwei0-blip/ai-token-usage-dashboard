@@ -180,10 +180,12 @@ try{
   ['provisional',2680,60,'1d 20h 40m','neutral'],
   ['positive',2680,60,'1d 20h 40m','spare'],
   ['negative',-2680,30,'-1d 20h 40m','short'],
+  ['daily-budget',null,100,null,'neutral'],
  ]){
-  const provisional=variant==='provisional',display=provisional?`Early estimate: ${outlook}`:outlook;
+  const provisional=variant==='provisional',budgetOnly=variant==='daily-budget';
+  const display=budgetOnly?'Daily budget: 25% / day':provisional?`Early estimate: ${outlook}`:outlook;
   quotaReplay={state:'ok',remaining_percent:left,reset:'3d 22h 49m',resets_at:Math.floor(Date.now()/1000)+341340,
-   outlook_state:provisional?'provisional':'ready',outlook_minutes:minutes,outlook,daily_budget_percent:left/4};
+   outlook_state:budgetOnly?'no_pace':provisional?'provisional':'ready',outlook_minutes:minutes,outlook,daily_budget_percent:left/4};
   const before=navigations;
   await send('Page.reload');
   await until(`${readyExpression}&&document.getElementById('weeklyQuotaOutlook')?.textContent===${JSON.stringify(display)}`,

@@ -88,7 +88,7 @@ enum CoreChecks {
                           "An aged quota reading must not keep an early estimate")
                 try check(value.activeWeeklyOutlook(at: reset) == nil, "Early estimate should expire at reset")
             }),
-            ("compact badges distinguish not enough history, stale and unavailable outlooks", {
+            ("compact badges distinguish a quota budget, no pace, stale and unavailable outlooks", {
                 let now = UsageSnapshot.date("2026-10-27T20:00:00Z")!
                 let resetEpoch = Int64(now.addingTimeInterval(3_600).timeIntervalSince1970)
                 let base = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as! [String: Any]
@@ -98,11 +98,21 @@ enum CoreChecks {
                 }
                 let forecast: [String: Any] = ["resets_at": resetEpoch, "minutes": 60, "value": "1h"]
                 let fresh = try decode(["weekly_outlook": forecast])
-                let learning = try decode(["weekly_outlook": ["resets_at": resetEpoch]])
+                let noPace = try decode(["weekly_outlook": ["resets_at": resetEpoch]])
+                let budgetReset = now.addingTimeInterval(4 * 86_400)
+                let budget = try decode(["weekly_outlook": [
+                    "resets_at": Int64(budgetReset.timeIntervalSince1970), "daily_budget_percent": 25,
+                ]])
+                let budgetOutlook = budget.activeWeeklyOutlook(at: now)
+                try check(budgetOutlook?.value == nil && budgetOutlook?.dailyBudgetLabel == "25% / day",
+                          "A daily budget is a planning target, not a forecast")
+                try check(budget.compactWeeklyOutlook(at: budgetReset) != .dailyBudget,
+                          "A daily budget must not persist past reset")
                 let stale = try decode(["subscription_state": "stale", "weekly_outlook": forecast])
                 let unavailable = try decode(["subscription_state": "unavailable"])
                 let cases = [
-                    (learning, "🌱", "Not enough history", "Not enough quota history yet"),
+                    (noPace, "—", "No pace estimate", "No measured quota pace yet"),
+                    (budget, "📅", "Daily budget", "Daily quota budget available"),
                     (stale, "🕒", "Stale quota", "Quota reading is stale"),
                     (unavailable, "❔", "Forecast unavailable", "Forecast unavailable"),
                 ]

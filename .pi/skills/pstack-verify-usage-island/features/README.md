@@ -42,8 +42,8 @@ More callbacks are temporarily counters: button dispatch is proven, actual
 browser navigation and popup interaction are not. Global shortcut registration
 and parameters are checked, not physical key delivery or exclusive ownership.
 
-The app captures only its own views. Inspect the baseline, early-outlook and
-warning preview PNGs (and expanded PNGs when unlocked); screenshots do not
+The app captures only its own views. Inspect the baseline, early-outlook, daily
+budget and warning preview PNGs (and expanded PNGs when unlocked); screenshots do not
 replace matrix/action proof.
 The preview command permits locked-session skips but only claims rendering and
 hidden startup; its interactivePassed:false must stay visible in any report.

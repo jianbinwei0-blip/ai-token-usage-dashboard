@@ -66,9 +66,10 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
     public let minutes: Int?
     public let value: String?
     public let provisional: Bool?
+    public let dailyBudgetPercent: Double?
 
     public enum CompactIndicator: Equatable, Sendable {
-        case onPace, tight, atRisk, provisional, learning, stale, unavailable
+        case onPace, tight, atRisk, provisional, dailyBudget, noPace, stale, unavailable
 
         public var emoji: String { presentation.emoji }
         public var title: String { presentation.title }
@@ -80,7 +81,8 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
             case .tight: return ("⏳", "Tight", "No clear buffer at reset")
             case .atRisk: return ("⚠️", "At risk", "Likely to run out before reset")
             case .provisional: return ("🧮", "Early estimate", "Early estimate based on available quota usage")
-            case .learning: return ("🌱", "Not enough history", "Not enough quota history yet")
+            case .dailyBudget: return ("📅", "Daily budget", "Daily quota budget available")
+            case .noPace: return ("—", "No pace estimate", "No measured quota pace yet")
             case .stale: return ("🕒", "Stale quota", "Quota reading is stale")
             case .unavailable: return ("❔", "Forecast unavailable", "Forecast unavailable")
             }
@@ -88,7 +90,7 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
     }
 
     fileprivate var compactIndicator: CompactIndicator {
-        guard let minutes else { return .learning }
+        guard let minutes else { return dailyBudgetLabel == nil ? .noPace : .dailyBudget }
         if provisional == true { return .provisional }
         if minutes < 0 { return .atRisk }
         return minutes == 0 ? .tight : .onPace
@@ -99,8 +101,19 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
         return minutes > 0 ? "positive" : "warning"
     }
 
+    public var dailyBudgetLabel: String? {
+        guard minutes == nil, let dailyBudgetPercent, dailyBudgetPercent > 0, dailyBudgetPercent <= 100 else { return nil }
+        return "\(dailyBudgetPercent.formatted(.number.precision(.fractionLength(0...1))))% / day"
+    }
+
     public var explanation: String {
-        guard let minutes else { return "There isn’t enough recent quota usage to estimate a pace." }
+        guard let minutes else {
+            return dailyBudgetLabel == nil ? "No measured quota drop to forecast from yet."
+                : "Share of your full weekly quota to use per day until reset."
+        }
+        if minutes > 0 && provisional != true {
+            return "At this pace, your quota resets that long before you’d run out."
+        }
         let meaning = minutes < 0 ? "Estimated time short" : minutes == 0 ? "No clear buffer" : "Estimated time to spare"
         return provisional == true ? "\(meaning), based on available quota usage." : "\(meaning) at your recent pace."
     }

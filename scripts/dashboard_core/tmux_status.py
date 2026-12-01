@@ -548,6 +548,11 @@ def canonical_weekly_window(subscription: Any) -> dict | None:
     return None
 
 
+def weekly_window_usage(remaining: int, seconds_left: int) -> tuple[int, int]:
+    """Elapsed seconds and used quota points if this window started at full quota."""
+    return WEEKLY_QUOTA_SECONDS - seconds_left, 100 - remaining
+
+
 def project_quota_outlook_minutes(remaining: int, elapsed: int, used: int, seconds_left: int) -> int | None:
     if remaining <= 0 or elapsed <= 0 or used <= 0 or seconds_left <= 0:
         return None
@@ -603,12 +608,12 @@ def weekly_quota_view(subscription: Any, now: dt.datetime | None = None) -> dict
         # Bootstrap from used quota and the known start of the weekly window.
         # This also works on a fresh cached snapshot without waiting for a lookup.
         seconds_at_reading = reset - int(fetched.timestamp())
-        estimate = project_quota_outlook_minutes(remaining, WEEKLY_QUOTA_SECONDS - seconds_at_reading,
-                                                 100 - remaining, seconds_at_reading)
+        elapsed, used = weekly_window_usage(remaining, seconds_at_reading)
+        estimate = project_quota_outlook_minutes(remaining, elapsed, used, seconds_at_reading)
     if type(estimate) is int:
         view.update(outlook_state="provisional", outlook_minutes=estimate, outlook=format_signed_minutes(estimate))
     else:
-        view["outlook_state"] = "learning"
+        view["outlook_state"] = "no_pace"
     return view
 
 
