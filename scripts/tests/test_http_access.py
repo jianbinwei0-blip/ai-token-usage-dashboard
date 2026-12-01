@@ -16,9 +16,9 @@ class LocalAccessTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             port = server.server_address[1]
-            def request(headers):
+            def request(headers, path='/recalc'):
                 connection = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
-                connection.request('GET', '/recalc', headers=headers)
+                connection.request('GET', path, headers=headers)
                 response = connection.getresponse()
                 body = response.read()
                 result = response.status, dict(response.getheaders()), body
@@ -33,9 +33,17 @@ class LocalAccessTests(unittest.TestCase):
                         {'Sec-Fetch-Site': 'cross-site'},
                         {'Host': f'127.0.0.1:{port + 1}'},
                     ]
-                    for headers in denied:
-                        status, _, _ = request(headers)
-                        self.assertEqual(status, 403, headers)
+                    with patch.object(service, 'get_subscription', return_value={'state': 'not_applicable'}) as quota:
+                        for headers in denied:
+                            for path in ('/recalc', '/weekly-quota'):
+                                status, _, _ = request(headers, path)
+                                self.assertEqual(status, 403, headers)
+                        quota.assert_not_called()
+                        status, headers, body = request({}, '/weekly-quota')
+                        self.assertEqual(status, 200)
+                        self.assertEqual(headers['Cache-Control'], 'no-store, max-age=0')
+                        self.assertIn(b'"state": "not_applicable"', body)
+                        quota.assert_called_once()
                     collect.assert_not_called()
                     status, headers, _ = request({'Origin': f'http://127.0.0.1:{port}'})
                     self.assertEqual(status, 200)

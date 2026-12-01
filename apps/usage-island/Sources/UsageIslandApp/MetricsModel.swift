@@ -36,6 +36,9 @@ final class MetricsModel: ObservableObject {
     var quotaIsStale: Bool { snapshot?.quotaIsStale(at: now) ?? false }
     var today: String { snapshot?.field("today")?.value ?? (isLoading ? "…" : "n/a") }
     var weekly: String { snapshot?.compactWeekly ?? "n/a" }
+    var weeklyOutlook: WeeklyOutlook? {
+        health == "error" ? nil : snapshot?.activeWeeklyOutlook(at: now)
+    }
 
     var status: String {
         switch health {

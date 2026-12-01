@@ -61,6 +61,29 @@ public struct ResetCreditInfo: Codable, Equatable, Sendable {
     }
 }
 
+public struct WeeklyOutlook: Codable, Equatable, Sendable {
+    public let resetsAt: Int64
+    public let minutes: Int?
+    public let value: String?
+
+    public var shortStatus: String? {
+        guard let minutes else { return nil }
+        if minutes < 0 { return "At risk" }
+        return minutes == 0 ? "Tight" : "On pace"
+    }
+
+    public var tone: String {
+        minutes.map { $0 > 0 ? "positive" : "warning" } ?? "text"
+    }
+
+    public var explanation: String {
+        guard let minutes else { return "Not enough measured quota history yet." }
+        if minutes < 0 { return "Estimated time short at your recent pace." }
+        if minutes == 0 { return "No clear buffer at your recent pace." }
+        return "Estimated time to spare at your recent pace."
+    }
+}
+
 public struct UsageSnapshot: Codable, Equatable, Sendable {
     public let schemaVersion: Int
     public let generatedAt: String?
@@ -68,6 +91,7 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     public let health: String
     public let subscriptionState: String
     public let subscriptionFetchedAt: String?
+    public let weeklyOutlook: WeeklyOutlook?
     public let resetCredits: ResetCreditInfo?
     public let pricingComplete: Bool
     public let costExplanation: String?
@@ -104,6 +128,14 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         if subscriptionState == "stale" { return true }
         guard subscriptionState == "ok", let date = Self.date(subscriptionFetchedAt) else { return false }
         return now.timeIntervalSince(date) > 900
+    }
+
+    public func activeWeeklyOutlook(at now: Date) -> WeeklyOutlook? {
+        guard subscriptionState == "ok", !quotaIsStale(at: now),
+              let fetched = Self.date(subscriptionFetchedAt), fetched <= now,
+              let weeklyOutlook, Double(weeklyOutlook.resetsAt) > now.timeIntervalSince1970,
+              (weeklyOutlook.minutes == nil) == (weeklyOutlook.value == nil) else { return nil }
+        return weeklyOutlook
     }
 
     public var compactWeekly: String? {

@@ -20,11 +20,8 @@ from dashboard_core.tmux_status import (  # noqa: E402
     render_tmux_status,
     subscription_effective_state,
 )
-from render_tmux_status import (  # noqa: E402
-    parse_args as parse_tmux_status_args,
-    refresh_subscription_snapshot,
-    snapshot_is_fresh,
-)
+from dashboard_core.subscription_quota import stale_legacy_subscription  # noqa: E402
+from render_tmux_status import parse_args as parse_tmux_status_args, snapshot_is_fresh  # noqa: E402
 
 
 class TmuxStatusTests(unittest.TestCase):
@@ -646,13 +643,7 @@ class TmuxStatusTests(unittest.TestCase):
             "reset_credit_expirations": [{"count": 2, "expires_at": 1_900_000_000, "does_not_expire": False}],
         }
         attempted_at = dt.datetime(2026, 4, 21, 15, 10, tzinfo=dt.timezone.utc)
-        with mock.patch("render_tmux_status.fetch_chatgpt_subscription_usage", side_effect=RuntimeError("offline")):
-            fallback = refresh_subscription_snapshot(
-                {"subscription": previous_subscription},
-                codex_binary="codex",
-                timeout_seconds=1,
-                now=attempted_at,
-            )
+        fallback = stale_legacy_subscription(previous_subscription, attempted_at)
 
         self.assertEqual(fallback["state"], "stale")
         self.assertEqual(fallback["fetched_at"], "2026-04-21T15:00:00+00:00")
@@ -685,11 +676,7 @@ class TmuxStatusTests(unittest.TestCase):
             "fetched_at": "2030-06-01T12:00:00+00:00", "reset_credits_available": 2,
             "limits": [{"id": "codex", "primary": {"remaining_percent": 75}}],
         }
-        with mock.patch("render_tmux_status.fetch_chatgpt_subscription_usage", side_effect=RuntimeError("offline")):
-            fallback = refresh_subscription_snapshot(
-                {"subscription": previous}, codex_binary="unused", timeout_seconds=1,
-                now=dt.datetime(2030, 6, 1, 12, 1, tzinfo=dt.timezone.utc),
-            )
+        fallback = stale_legacy_subscription(previous, dt.datetime(2030, 6, 1, 12, 1, tzinfo=dt.timezone.utc))
         self.assertEqual(fallback["state"], "stale")
         self.assertEqual(fallback["reset_credits_available"], 2)
         self.assertIsNone(fallback["reset_credit_expirations"])

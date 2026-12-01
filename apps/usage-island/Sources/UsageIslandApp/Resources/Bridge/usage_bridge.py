@@ -221,6 +221,13 @@ def reset_credit_payload(subscription: object, *, scope: str) -> dict | None:
     return dict(available_count=available, expirations=expirations, details_complete=complete)
 
 
+def weekly_outlook_payload(subscription: object, now: dt.datetime) -> dict | None:
+    view = formatter.weekly_quota_view(subscription, now)
+    if view["outlook_state"] not in {"ready", "learning"}:
+        return None
+    return dict(resets_at=view["resets_at"], minutes=view["outlook_minutes"], value=view["outlook"])
+
+
 def payload(snapshot: dict | None, *, failed: bool = False,
             now: dt.datetime | None = None) -> dict:
     now = now or dt.datetime.now().astimezone()
@@ -243,6 +250,7 @@ def payload(snapshot: dict | None, *, failed: bool = False,
             common, generated_at=snapshot.get("generated_at"), health=health,
             subscription_state=state,
             subscription_fetched_at=subscription.get("fetched_at") if isinstance(subscription, dict) else None,
+            weekly_outlook=weekly_outlook_payload(subscription, now) if health != "error" and snapshot.get("scope", "combined") in {"combined", "codex"} else None,
             reset_credits=reset_credit_payload(subscription, scope=str(snapshot.get("scope") or "combined")),
             pricing_complete=bool((snapshot.get("quality") or {}).get("pricing_complete", True)),
             cost_explanation=formatter.cost_explanation(snapshot),

@@ -523,16 +523,70 @@ def format_quota_reset_time(
     if remaining_minutes <= 0:
         return "now"
 
-    days, remaining_minutes = divmod(remaining_minutes, 1_440)
-    hours, minutes = divmod(remaining_minutes, 60)
-    parts: list[str] = []
-    if days:
-        parts.append(f"{days}d")
-    if hours:
-        parts.append(f"{hours}h")
-    if minutes:
-        parts.append(f"{minutes}m")
-    return " ".join(parts) or "now"
+    return format_signed_minutes(remaining_minutes)
+
+
+def format_signed_minutes(minutes: int) -> str:
+    """Omit zero-value units and prefix only a negative duration."""
+    days, within_day = divmod(abs(minutes), 1_440)
+    hours, within_hour = divmod(within_day, 60)
+    parts = [f"{value}{unit}" for value, unit in ((days, "d"), (hours, "h"), (within_hour, "m")) if value]
+    return ("-" if minutes < 0 else "") + (" ".join(parts) or "0m")
+
+
+def canonical_weekly_window(subscription: Any) -> dict | None:
+    """Select the general Codex weekly allowance, never a named limit or a shorter window."""
+    if not isinstance(subscription, dict) or not isinstance(subscription.get("limits"), list):
+        return None
+    for limit in subscription["limits"]:
+        if isinstance(limit, dict) and str(limit.get("id") or "").strip().lower() == "codex":
+            for slot in ("secondary", "primary"):
+                window = limit.get(slot)
+                if isinstance(window, dict) and window.get("window_duration_minutes") == 10_080:
+                    return window
+    return None
+
+
+def weekly_quota_view(subscription: Any, now: dt.datetime | None = None) -> dict:
+    """Redacted display data shared by the web route and bundled Island bridge."""
+    reference = _to_utc(now)
+    state = subscription_effective_state(subscription, reference)
+    if state == "not_applicable" and isinstance(subscription, dict) and subscription.get("state") == "unavailable":
+        state = "unavailable"
+    view = dict(state=state, remaining_percent=None, resets_at=None, reset=None,
+                outlook_state="unavailable", outlook_minutes=None, outlook=None, daily_budget_percent=None)
+    if state not in {"ok", "stale"}:
+        return view
+    window = canonical_weekly_window(subscription)
+    if window is None:
+        return view
+    remaining = _quota_remaining(window)
+    view["remaining_percent"] = remaining
+    fetched = parse_iso_datetime(subscription.get("fetched_at"))
+    if state == "stale" or fetched is None or fetched > reference:
+        view["state"] = "stale"
+        return view
+    reset = window.get("resets_at")
+    if type(reset) is not int:
+        return view
+    seconds_left = reset - reference.timestamp()
+    # Keep a plausible elapsed reset distinguishable from an inactive window.
+    if reset <= 0 or seconds_left > 7 * 86_400:
+        return view
+    view["resets_at"] = reset
+    if seconds_left <= 0:
+        return view
+    view["reset"] = format_quota_reset_time(reset, reference)
+    if remaining is None or remaining == 0 or window.get("inferred"):
+        return view
+    if seconds_left >= 86_400:
+        view["daily_budget_percent"] = remaining * 86_400 / seconds_left
+    minutes = subscription.get("weekly_outlook_minutes")
+    if type(minutes) is int:
+        view.update(outlook_state="ready", outlook_minutes=minutes, outlook=format_signed_minutes(minutes))
+    else:
+        view["outlook_state"] = "learning"
+    return view
 
 
 def _quota_window_labels(duration_minutes: Any, kind: str) -> tuple[str, str]:

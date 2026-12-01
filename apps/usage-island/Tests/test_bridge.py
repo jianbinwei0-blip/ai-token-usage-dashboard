@@ -61,6 +61,20 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("5h", result["text"])
         self.assertEqual(result["providers"], ["codex", "claude", "pi", "dsh"])
 
+    def test_weekly_outlook_uses_canonical_signed_minute_values(self):
+        subscription = self.snapshot["subscription"]
+        reset = int((self.now + dt.timedelta(days=3, hours=22, minutes=49)).timestamp())
+        subscription["limits"][0]["secondary"]["resets_at"] = reset
+        for minutes, label in [(2680, "1d 20h 40m"), (-2680, "-1d 20h 40m"), (0, "0m")]:
+            with self.subTest(minutes=minutes):
+                subscription["weekly_outlook_minutes"] = minutes
+                result = self.result()
+                self.assertEqual(result["weekly_outlook"], {"resets_at": reset, "minutes": minutes, "value": label})
+                self.assertEqual(next(f["value"] for f in result["fields"] if f["key"] == "reset"), "3d 22h 49m")
+        self.assertIsNone(self.result(failed=True)["weekly_outlook"])
+        subscription["state"] = "stale"
+        self.assertIsNone(self.result()["weekly_outlook"])
+
     def test_cost_sources_explain_the_same_scoped_canonical_coverage(self):
         self.snapshot["range"].update({"from": "2026-10-01", "to": "2026-10-26"})
         self.snapshot["quality"].update({"pricing_version": "fixture-rate-card", "cost_sources": {

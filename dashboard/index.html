@@ -339,6 +339,51 @@
       max-width: min(100%, 48rem);
     }
 
+    .weekly-quota,
+    .weekly-quota__metrics {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.45rem 1.45rem;
+    }
+
+    .weekly-quota {
+      padding: 0.8rem 1.1rem;
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      background: var(--surface-strong);
+    }
+
+    .weekly-quota h2 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 660;
+    }
+
+    .weekly-quota__metrics,
+    .weekly-quota__metrics dd { margin: 0; }
+
+    .weekly-quota__metrics dt,
+    .weekly-quota__notes {
+      color: var(--text-dim);
+      font-size: var(--font-size-caption);
+    }
+
+    .weekly-quota__metrics dd {
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #weeklyQuotaOutlook[data-tone="spare"] { color: var(--success); }
+    #weeklyQuotaOutlook[data-tone="short"] { color: var(--activity-morning); }
+
+    .weekly-quota__notes {
+      flex-basis: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.2rem 1.25rem;
+    }
+
     .summary-strip {
       position: sticky;
       top: 0.7rem;
@@ -1928,6 +1973,28 @@
       </div>
     </section>
 
+    <section id="weeklyQuota" class="weekly-quota" aria-labelledby="weeklyQuotaTitle" hidden>
+      <h2 id="weeklyQuotaTitle">Codex weekly quota</h2>
+      <dl class="weekly-quota__metrics">
+        <div>
+          <dt>Quota left</dt>
+          <dd id="weeklyQuotaRemaining"></dd>
+        </div>
+        <div>
+          <dt>Weekly reset</dt>
+          <dd id="weeklyQuotaReset"></dd>
+        </div>
+        <div>
+          <dt>Weekly outlook</dt>
+          <dd id="weeklyQuotaOutlook" aria-live="polite"></dd>
+        </div>
+      </dl>
+      <div id="weeklyQuotaNotes" class="weekly-quota__notes" hidden>
+        <span id="weeklyQuotaHint" hidden>At your recent pace, positive means quota to spare at reset; negative means running out before reset.</span>
+        <span id="weeklyQuotaBudget" hidden></span>
+      </div>
+    </section>
+
     <section class="panel summary-strip" aria-label="Executive summary">
       <div class="summary-strip__lead">
         <div class="summary-strip__eyebrow">Board view</div>
@@ -2410,6 +2477,67 @@
     </section>
   </main>
   <script id="usageDataset" type="application/json">{"generated_at":null,"timezone":"local","paths":{},"providers_available":{"codex":false,"claude":false,"pi":false,"dsh":false,"combined":false},"pricing":{},"providers":{"codex":{"rows":[],"activity_rows":[]},"claude":{"rows":[],"activity_rows":[]},"pi":{"rows":[],"activity_rows":[]},"dsh":{"rows":[],"activity_rows":[]},"combined":{"rows":[],"activity_rows":[]}}}</script>
+  <script id="weeklyQuotaClient">
+    (() => {
+      const panel = document.getElementById("weeklyQuota");
+      const remaining = document.getElementById("weeklyQuotaRemaining");
+      const resetCountdown = document.getElementById("weeklyQuotaReset");
+      const outlookValue = document.getElementById("weeklyQuotaOutlook");
+      const notes = document.getElementById("weeklyQuotaNotes");
+      const hint = document.getElementById("weeklyQuotaHint");
+      const budget = document.getElementById("weeklyQuotaBudget");
+      let resetTimer;
+
+      const render = (quota) => {
+        window.clearTimeout(resetTimer);
+        const {state, remaining_percent, reset, resets_at, outlook, outlook_minutes, outlook_state, daily_budget_percent} = quota ?? {};
+        const untilReset = Number.isFinite(resets_at) ? resets_at * 1000 - Date.now() : NaN;
+        const current = state === "ok" && untilReset > 0;
+        const expired = state === "ok" && untilReset <= 0;
+        const hasRemaining = (state === "ok" || state === "stale") && Number.isFinite(remaining_percent);
+        const forecast = current && outlook_state === "ready" && typeof outlook === "string" && outlook.trim() ? outlook : null;
+        const hasBudget = current && Number.isFinite(daily_budget_percent);
+        const outlookText = forecast ?? (state === "stale" ? "Stale quota data"
+          : expired ? "Waiting for a new quota window"
+          : current && remaining_percent === 0 ? "Quota exhausted"
+          : current && outlook_state === "learning" ? "Learning recent pace"
+          : "Unavailable");
+
+        panel.hidden = state === "not_applicable";
+        const lastKnown = state === "stale" || expired;
+        remaining.textContent = hasRemaining ? `${remaining_percent}%${lastKnown ? " (last known)" : ""}` : "Unavailable";
+        resetCountdown.textContent = current && typeof reset === "string" && reset ? reset
+          : expired ? "Reached" : state === "ok" && hasRemaining ? "Not scheduled" : "Unavailable";
+        if (outlookValue.textContent !== outlookText) outlookValue.textContent = outlookText;
+        outlookValue.setAttribute("data-tone", forecast && Number.isInteger(outlook_minutes) ? (outlook_minutes > 0 ? "spare" : "short") : "neutral");
+        notes.hidden = !forecast && !hasBudget;
+        hint.hidden = !forecast;
+        budget.hidden = !hasBudget;
+        budget.textContent = hasBudget
+          ? `Daily budget: ${daily_budget_percent.toLocaleString("en-US", {maximumFractionDigits: 1})}% of weekly allowance per day.`
+          : "";
+
+        // The last forecast stops applying at the reset, even between polls.
+        if (current) resetTimer = window.setTimeout(() => render(quota), Math.min(untilReset, 2_147_483_647));
+      };
+
+      const refresh = async () => {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 20_000);
+        try {
+          const response = await fetch("/weekly-quota", {method: "GET", cache: "no-store", signal: controller.signal});
+          if (!response.ok) throw new Error("Quota request failed");
+          render(await response.json());
+        } catch {
+          render(null);
+        } finally {
+          window.clearTimeout(timeout);
+          window.setTimeout(refresh, 60_000);
+        }
+      };
+      refresh();
+    })();
+  </script>
   <script>
     const autoRecalcChip = document.getElementById("autoRecalcStatus");
     const lastRefreshChip = document.getElementById("lastRefreshTime");

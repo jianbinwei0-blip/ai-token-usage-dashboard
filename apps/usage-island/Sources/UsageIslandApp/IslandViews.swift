@@ -66,6 +66,11 @@ struct NotchSummaryView: View {
                     .font(IslandPalette.valueFont)
                     .foregroundStyle(leading ? IslandPalette.text :
                         IslandPalette.tone(model.quotaIsStale ? "warning" : model.snapshot?.field("weekly")?.tone ?? "text"))
+                if !leading, let outlook = model.weeklyOutlook, let status = outlook.shortStatus {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(IslandPalette.tone(outlook.tone))
+                }
             }
             .padding(.horizontal, 4)
             .frame(minHeight: 24)
@@ -73,10 +78,15 @@ struct NotchSummaryView: View {
         }
         .buttonStyle(.plain)
         .detailClickTarget(leading ? "usage-summary-leading" : "usage-summary-trailing", model: model)
-        .accessibilityLabel(leading ? "Show usage details. Today \(model.today) tokens. \(model.status)." :
-                            "Show usage details. Weekly \(model.weekly) remaining. \(model.status).")
+        .accessibilityLabel(summaryLabel)
         .help("Show usage details (\(GlobalShortcut.displayName))")
         .preferredColorScheme(.dark)
+    }
+
+    private var summaryLabel: String {
+        if leading { return "Show usage details. Today \(model.today) tokens. \(model.status)." }
+        let outlook = model.weeklyOutlook?.shortStatus.map { " Weekly outlook: \($0)." } ?? ""
+        return "Show usage details. Weekly \(model.weekly) remaining.\(outlook) \(model.status)."
     }
 }
 
@@ -84,7 +94,7 @@ struct ExpandedUsageView: View {
     @ObservedObject var model: MetricsModel
 
     private var subscriptionFields: [MetricField] {
-        model.snapshot?.fields.filter { ["weekly", "reset", "credits"].contains($0.key) } ?? []
+        model.snapshot?.fields.filter { ["weekly", "reset"].contains($0.key) } ?? []
     }
     private var usageFields: [MetricField] {
         model.snapshot?.fields.filter { ["today", "month", "cost"].contains($0.key) } ?? []
@@ -118,6 +128,18 @@ struct ExpandedUsageView: View {
                     }
                     ForEach(subscriptionFields) { field in
                         metricRow(field, stale: model.quotaIsStale)
+                    }
+                    if let outlook = model.weeklyOutlook {
+                        VStack(alignment: .leading, spacing: 4) {
+                            metricRow(key: "weekly-outlook", caption: "Weekly outlook",
+                                      value: outlook.value ?? "Learning pace", tone: outlook.tone)
+                            Text(outlook.explanation)
+                                .font(.system(size: 11))
+                                .foregroundStyle(IslandPalette.caption)
+                        }
+                    }
+                    if let credits = model.snapshot?.field("credits") {
+                        metricRow(credits, stale: model.quotaIsStale)
                     }
                     ForEach(extras) { field in
                         metricRow(field)
@@ -256,20 +278,23 @@ struct ExpandedUsageView: View {
     }
 
     private func metricRow(_ field: MetricField, stale: Bool = false) -> some View {
+        let caption = field.key == "cost" ? "Estimated MTD cost" : field.key == "reset" ? "Weekly reset" : field.caption
+        return metricRow(key: field.key, caption: caption, value: field.value, tone: stale ? "warning" : field.tone)
+    }
+
+    private func metricRow(key: String, caption: String, value: String, tone: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(field.key == "cost" ? "Estimated MTD cost" : field.key == "reset" ? "Weekly reset" : field.caption)
-                .font(.system(size: 12))
-                .foregroundStyle(IslandPalette.caption)
+            Text(caption).font(.system(size: 12)).foregroundStyle(IslandPalette.caption)
             Spacer(minLength: 8)
-            Text(field.value)
+            Text(value)
                 .font(IslandPalette.valueFont)
                 .monospacedDigit()
-                .foregroundStyle(IslandPalette.tone(stale ? "warning" : field.tone))
+                .foregroundStyle(IslandPalette.tone(tone))
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
-        .detailClickTarget("usage-details-metric-\(field.key)", model: model)
+        .detailClickTarget("usage-details-metric-\(key)", model: model)
     }
 
     private func resource(_ label: String, value: String) -> some View {

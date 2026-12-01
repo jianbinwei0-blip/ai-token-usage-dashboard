@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import queue
 import subprocess
@@ -472,11 +473,24 @@ def reconcile_chatgpt_subscription_usage(
     return reconciled
 
 
+def _account_key(account: dict[str, Any], plan: str) -> str | None:
+    email = str(account.get("email") or "").strip().casefold()
+    account_id = account.get("accountId")
+    workspace_id = account.get("workspaceId")
+    # A work email alone does not distinguish two organizations/workspaces.
+    if not (email or account_id) or (plan not in {"free", "go", "plus", "pro", "prolite"}
+                                     and not (account_id or workspace_id)):
+        return None
+    identity = json.dumps([email, account_id, workspace_id, plan], separators=(",", ":"))
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
 def fetch_chatgpt_subscription_usage(
     *,
     codex_binary: str | Path = "codex",
     timeout_seconds: float = 3.0,
     now: dt.datetime | None = None,
+    include_account_key: bool = False,
 ) -> dict[str, Any]:
     timeout = max(0.1, float(timeout_seconds))
     deadline = time.monotonic() + timeout
@@ -512,4 +526,8 @@ def fetch_chatgpt_subscription_usage(
             None,
             deadline=deadline,
         )
-        return normalize_chatgpt_subscription_usage(account_payload, rate_limits_payload, now=now)
+        result = normalize_chatgpt_subscription_usage(account_payload, rate_limits_payload, now=now)
+        if include_account_key:
+            # Only the private quota cache uses this key. Never persist the raw account payload.
+            result["_account_key"] = _account_key(account, result["plan"])
+        return result

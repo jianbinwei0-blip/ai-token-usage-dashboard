@@ -231,6 +231,7 @@ class ChatgptSubscriptionTests(unittest.TestCase):
                 codex_binary=executable,
                 timeout_seconds=2,
                 now=dt.datetime(2026, 7, 10, 16, 0, tzinfo=dt.timezone.utc),
+                include_account_key=True,
             )
 
             methods = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
@@ -241,6 +242,7 @@ class ChatgptSubscriptionTests(unittest.TestCase):
             self.assertEqual(result["plan"], "plus")
             self.assertEqual(result["limits"][0]["primary"]["remaining_percent"], 75)
             self.assertNotIn("private@example.com", json.dumps(result))
+            self.assertRegex(result["_account_key"], r"^[0-9a-f]{64}$")
 
     def test_fetch_skips_rate_limit_request_for_api_key_account(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -44,6 +44,21 @@ enum CoreChecks {
                 try check(value.providers == ["codex", "claude", "pi", "dsh"], "Scope changed")
                 try check(value.field("cost") == nil, "Missing cost invented")
             }),
+            ("weekly outlook preserves the sign and expires independently", {
+                let now = UsageSnapshot.date("2026-10-27T20:00:00Z")!
+                let reset = now.addingTimeInterval(600)
+                var object = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as! [String: Any]
+                for (minutes, label, status) in [(2680, "1d 20h 40m", "On pace"), (-2680, "-1d 20h 40m", "At risk"), (0, "0m", "Tight")] {
+                    object["weekly_outlook"] = ["resets_at": Int64(reset.timeIntervalSince1970), "minutes": minutes, "value": label]
+                    let value = try UsageSnapshot.decode(JSONSerialization.data(withJSONObject: object))
+                    try check(value.activeWeeklyOutlook(at: now)?.value == label, "Signed duration changed")
+                    try check(value.activeWeeklyOutlook(at: now)?.shortStatus == status, "Compact outlook status changed")
+                    try check(value.activeWeeklyOutlook(at: reset) == nil, "Expired outlook is visible")
+                }
+                object["subscription_state"] = "stale"
+                let stale = try UsageSnapshot.decode(JSONSerialization.data(withJSONObject: object))
+                try check(stale.activeWeeklyOutlook(at: now) == nil, "Stale outlook is visible")
+            }),
             ("reset metadata is optional for legacy caches", {
                 let legacy = try snapshot()
                 try check(legacy.resetCredits == nil, "Legacy bridge compatibility")

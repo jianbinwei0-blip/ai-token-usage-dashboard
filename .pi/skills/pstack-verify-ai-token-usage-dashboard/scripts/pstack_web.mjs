@@ -34,7 +34,7 @@ browser.on('error',error=>{spawnError=error;});
 const alive=()=>!spawnError&&browser.exitCode===null&&browser.signalCode===null;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const errors=[],network=[],blocked=[],actions=[];
-let socket,session,nextId=0,navigations=0;
+let socket,session,nextId=0,navigations=0,quotaReplay=null;
 const pending=new Map();
 const send=(method,params={},sessionId=session)=>new Promise((resolve,reject)=>{
  const id=++nextId,timeout=setTimeout(()=>{pending.delete(id);reject(new Error(`CDP timed out: ${method}`));},15000);
@@ -106,7 +106,14 @@ try{
   }
   if(message.method==='Fetch.requestPaused'){
    const url=new URL(message.params.request.url);
-   const allow=url.origin===new URL(state.url).origin||['data:','about:'].includes(url.protocol);
+   const fixtureOrigin=url.origin===new URL(state.url).origin;
+   if(quotaReplay&&fixtureOrigin&&url.pathname==='/weekly-quota'){
+    send('Fetch.fulfillRequest',{requestId:message.params.requestId,responseCode:200,
+     responseHeaders:[{name:'Content-Type',value:'application/json'},{name:'Cache-Control',value:'no-store'}],
+     body:Buffer.from(JSON.stringify(quotaReplay)).toString('base64')},message.sessionId).catch(()=>{});
+    return;
+   }
+   const allow=fixtureOrigin||['data:','about:'].includes(url.protocol);
    if(!allow)blocked.push(url.origin);
    send(allow?'Fetch.continueRequest':'Fetch.failRequest',{requestId:message.params.requestId,...(!allow?{errorReason:'BlockedByClient'}:{})},message.sessionId).catch(()=>{});
   }
@@ -163,6 +170,24 @@ try{
  await evaluate("document.querySelector('#usageRangeClear').click()");
  view=await snapshot();assert.equal(view.preset,'all');assert.equal(view.tokens,total().tokens);
  actions.push({step:'pstack-reset',view});
+ // Replay normalized quota at the HTTP boundary; existing real /recalc and the
+ // default no-account policy remain in force. No provider is contacted.
+ const quotaText=`(()=>{const text=id=>document.getElementById(id)?.textContent.trim();return {visible:!document.getElementById('weeklyQuota').hidden,
+   remaining:text('weeklyQuotaRemaining'),reset:text('weeklyQuotaReset'),outlook:text('weeklyQuotaOutlook')};})()`;
+ for(const [sign,minutes,left,outlook] of [['positive',2680,60,'1d 20h 40m'],['negative',-2680,30,'-1d 20h 40m']]){
+  quotaReplay={state:'ok',remaining_percent:left,reset:'3d 22h 49m',resets_at:Math.floor(Date.now()/1000)+341340,
+   outlook_state:'ready',outlook_minutes:minutes,outlook,daily_budget_percent:left/4};
+  const before=navigations;
+  await send('Page.reload');
+  await until(`${readyExpression}&&document.getElementById('weeklyQuotaOutlook')?.textContent===${JSON.stringify(outlook)}`,
+   'weekly quota '+sign,()=>navigations>=before+2);
+  const quota=await evaluate(quotaText);
+  assert.deepEqual(quota,{visible:true,remaining:`${left}%`,reset:'3d 22h 49m',outlook});
+  await choose('#usageProvider','pi');
+  assert.deepEqual(await evaluate(quotaText),quota,'Account quota must not change with the token filter');
+  actions.push({step:'pstack-weekly-quota-'+sign,fixture:'normalized HTTP replay',quota});
+  await capture('pstack-weekly-quota-'+sign+'.png');
+ }
  assert(network.length>0&&network.every(r=>r.status===200&&r.serverTiming),'Real browser refresh and timing evidence missing');
  assert.equal(errors.length,0,errors.join('\n'));assert.equal(doctor().ok,true);
  outcome={ok:true,origin:state.url,browser:(await send('Browser.getVersion',{},null)).product,actions,recalcResponses:network,blockedExternalOrigins:[...new Set(blocked)],runtimeErrors:errors};

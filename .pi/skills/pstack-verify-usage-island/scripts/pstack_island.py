@@ -29,6 +29,8 @@ OWNER = "pstack-verify-usage-island-v1"
 STATE = "pstack-island-run.json"
 FIXTURES = REPO / ".pi/skills/pstack-verify-ai-token-usage-dashboard/scripts/pstack_verify.py"
 CHILDREN: dict[int, subprocess.Popen] = {}
+POSITIVE_OUTLOOK = (2680, "1d 20h 40m")
+OUTLOOK_VARIANTS = {"negative-outlook": (-2680, "-1d 20h 40m"), "zero-outlook": (0, "0m")}
 
 
 def save(path, value):
@@ -289,6 +291,9 @@ def scenario(state, name):
             {"count": 1, "expires_at": None, "does_not_expire": True},
             {"count": 1, "expires_at": None, "does_not_expire": False}],
     }
+    if name not in {"legacy-outlook", "zero-quota", "signed-out"}:
+        # Retain the positive input even in stale/error fixtures to test suppression.
+        data["subscription"]["weekly_outlook_minutes"] = OUTLOOK_VARIANTS.get(name, POSITIVE_OUTLOOK)[0]
     if name in {"stale-usage", "warnings"}:
         data["generated_at"] = stamp(10)
     if name in {"stale-quota", "warnings"}:
@@ -305,6 +310,20 @@ def scenario(state, name):
         data["subscription"]["reset_credits_available"] = 5
         data["subscription"]["reset_credit_expirations"][0]["expires_at"] = int((now - dt.timedelta(hours=1)).timestamp())
     return data
+
+
+def assert_weekly_outlook(name, fixture, payload):
+    outlook = payload.get("weekly_outlook")
+    if name in {"stale-quota", "warnings", "collection-failure", "zero-quota", "signed-out", "missing", "malformed"}:
+        assert outlook is None, f"{name}: unexpected weekly outlook {outlook!r}"
+        return
+    if name == "legacy-outlook" and outlook is None:
+        return
+    minutes, value = (None, None) if name == "legacy-outlook" else OUTLOOK_VARIANTS.get(name, POSITIVE_OUTLOOK)
+    reset = fixture["subscription"]["limits"][0]["secondary"]["resets_at"]
+    expected = {"resets_at": reset, "minutes": minutes, "value": value}
+    assert outlook == expected, f"{name}: expected weekly outlook {expected!r}, got {outlook!r}"
+    assert type(outlook["resets_at"]) is int and (minutes is None or type(outlook["minutes"]) is int), outlook
 
 
 def set_case(run, state, name):
@@ -450,17 +469,25 @@ def start():
 
 def matrix(run, state):
     doctor(run, state)
-    results = []
+    results, variants = [], []
+    variant_names = [*OUTLOOK_VARIANTS, "legacy-outlook"]
+    ledger = run / "pstack-evidence/pstack-fixture-collector.jsonl"
+    ledger_offset = ledger.stat().st_size if ledger.exists() else 0
     for name in ["baseline", "stale-usage", "stale-quota", "partial-pricing", "low-quota", "zero-quota",
-                 "signed-out", "missing", "malformed", "collection-failure", "warnings"]:
+                 "signed-out", "missing", "malformed", "collection-failure", "warnings", *variant_names]:
         path = scratch(run) / "cases" / (name + ".json")
+        fixture = None
         if name == "malformed":
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('{"not": "a supported cache"}')
         elif name != "missing":
-            save(path, scenario(state, name))
+            fixture = scenario(state, name)
+            save(path, fixture)
         payload = bridge(run, cache=path, refresh=True, fail=name == "collection-failure")
-        evidence(run, f"pstack-case-{name}.json", {"case": name, "payload": payload, "cacheHash": digest(path)})
+        case = {"case": name, "payload": payload, "cacheHash": digest(path),
+                "fixtureSubscription": fixture["subscription"] if fixture is not None else None}
+        evidence(run, f"pstack-case-{name}.json", case)
+        assert_weekly_outlook(name, fixture, payload)
         fields = field_values(payload)
         if name == "baseline":
             assert all(fields.get(k) == v for k, v in state["expectedFields"].items()), fields
@@ -489,22 +516,30 @@ def matrix(run, state):
             assert payload["health"] == "unavailable" and "today" not in fields
         if name == "collection-failure":
             assert payload["health"] == "error" and "Collection failed" in payload["message"]
+            assert payload["subscription_state"] == "ok", "Failed collection must test an otherwise fresh quota"
         if name == "warnings":
             assert not payload["reset_credits"]["details_complete"]
-        results.append({"case": name, "ok": True, "payload": payload})
-    calls = [json.loads(line) for line in (run / "pstack-evidence/pstack-fixture-collector.jsonl").read_text().splitlines()]
-    assert all(any(call["cache"].endswith("/" + item["case"] + ".json") for call in calls) for item in results)
-    assert any(call["failed"] for call in calls), "Failed refresh fixture was not actually invoked"
+        if name in variant_names:
+            assert payload["health"] == payload["subscription_state"] == "ok", name
+            variants.append(dict(case, ok=True))
+        else:
+            results.append(dict(case, ok=True))
+    calls = [json.loads(line) for line in ledger.read_bytes()[ledger_offset:].splitlines()]
+    for item in results + variants:
+        name = item["case"]
+        assert any(call["cache"] == str(scratch(run) / "cases" / (name + ".json"))
+                   and call["fixtureReplay"] is True and call["failed"] is (name == "collection-failure")
+                   for call in calls), f"Missing current fixture replay invocation for {name}"
     resources = bridge(run, mode="resources")
     assert resources["available"] is True, "Real resource helper unavailable"
     assert all(re.fullmatch(r"\d{1,3}%", resources[k]) and 0 <= int(resources[k][:-1]) <= 100 for k in ["ram", "disk"])
     assert (home(run) / "Library/Caches/AIUsageIsland/tmux/status_disk_root").is_file()
     assert not (scratch(run) / "pstack-account-called").exists()
-    result = {"ok": True, "cases": results, "resources": resources,
+    result = {"ok": True, "cases": results, "weeklyOutlookVariants": variants, "resources": resources,
               "fixtureBoundary": "Normalized cache and collector subprocess replay; real packaged adapter/formatter/resources"}
     evidence(run, "pstack-bridge-matrix.json", result)
     doctor(run, state)
-    return {"ok": True, "cases": len(results), "realResources": resources}
+    return {"ok": True, "cases": len(results), "weeklyOutlookVariants": len(variants), "realResources": resources}
 
 
 def native(run, state, *, preview=False):
@@ -528,6 +563,7 @@ def native(run, state, *, preview=False):
         save(output / "pstack-adapter.json", payload)
         save(output / "pstack-diagnostic.json", json.loads(diagnostic(run).read_text()))
         assert report["passed"] is True, report
+        assert_weekly_outlook(name, fixture, payload)
         checks = report["checks"]
         assert "bundled adapter decoded the local cache" in checks
         assert "expanded details rendered offscreen without changing window visibility" in checks

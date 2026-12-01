@@ -13,9 +13,9 @@ _REFRESH_LOCK = threading.RLock()
 
 
 @contextlib.contextmanager
-def accounting_lock(path: Path):
+def accounting_lock(path: Path, *, mutex=_REFRESH_LOCK):
     # flock alone does not serialize separate descriptors in every threaded caller.
-    with _REFRESH_LOCK:
+    with mutex:
         lock = path.with_suffix(path.suffix + '.lock')
         lock.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)

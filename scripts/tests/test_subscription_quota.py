@@ -1,0 +1,143 @@
+import datetime as dt
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dashboard_core.chatgpt_subscription import CodexAppServerError
+from dashboard_core.subscription_quota import get_subscription
+from dashboard_core.tmux_status import weekly_quota_view
+
+
+NOW = dt.datetime(2026, 11, 30, 12, tzinfo=dt.timezone.utc)
+RESET = int((NOW + dt.timedelta(days=3, hours=22, minutes=49)).timestamp())
+
+
+def reading(at, left, *, reset=RESET, account_key="fixture-account"):
+    return {
+        "version": 3, "state": "ok", "fetched_at": at.isoformat(), "account_type": "chatgpt",
+        "plan": "plus", "_account_key": account_key,
+        "limits": [{"id": "codex", "secondary": {"window_duration_minutes": 10080,
+                                                "remaining_percent": left, "resets_at": reset}}],
+    }
+
+
+class SubscriptionQuotaTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"AI_USAGE_CHATGPT_USAGE": "auto"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_same_window_observations_render_signed_minute_difference(self):
+        for elapsed, previous, remaining, minutes, label in (
+            (83690, 70, 60, 2680, "1d 20h 40m"),
+            (60180, 40, 30, -2680, "-1d 20h 40m"),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                start = NOW - dt.timedelta(seconds=elapsed)
+                with patch("dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+                           side_effect=[reading(start, previous), reading(NOW, remaining)]) as fetch:
+                    first = get_subscription(Path(directory), now=start)
+                    latest = get_subscription(Path(directory), now=NOW)
+                    # Another surface can read the same result without making a second provider call.
+                    cached = get_subscription(Path(directory), now=NOW + dt.timedelta(seconds=10))
+                self.assertEqual(fetch.call_count, 2)
+                self.assertEqual(latest, cached)
+                self.assertNotIn("_account_key", latest)
+                self.assertEqual(weekly_quota_view(first, start)["outlook_state"], "learning")
+                view = weekly_quota_view(latest, NOW)
+                self.assertEqual(view["reset"], "3d 22h 49m")
+                self.assertEqual(view["outlook_minutes"], minutes)
+                self.assertEqual(view["outlook"], label)
+                self.assertEqual(view["outlook_state"], "ready")
+
+
+    def test_clock_and_failed_lookup_never_leave_a_numeric_forecast(self):
+        start = NOW - dt.timedelta(seconds=83690)
+        attempted = NOW + dt.timedelta(minutes=5)
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+            side_effect=[reading(start, 70), reading(NOW, 60), CodexAppServerError("private detail")],
+        ):
+            runtime = Path(directory)
+            get_subscription(runtime, now=start)
+            latest = get_subscription(runtime, now=NOW)
+            self.assertEqual(weekly_quota_view(latest, NOW)["outlook"], "1d 20h 40m")
+            for reference in (NOW + dt.timedelta(minutes=16), dt.datetime.fromtimestamp(RESET, dt.timezone.utc)):
+                self.assertIsNone(weekly_quota_view(latest, reference)["outlook"])
+            stale = get_subscription(runtime, now=attempted)
+            self.assertEqual(stale["state"], "stale")
+            self.assertNotIn("private detail", str(stale))
+            view = weekly_quota_view(stale, attempted)
+            self.assertEqual(view["remaining_percent"], 60)
+            self.assertIsNone(view["outlook"])
+
+    def test_do_not_extrapolate_from_unrelated_or_weak_history(self):
+        for name, span, older, current in (
+            ("another account", 20, 70, reading(NOW, 60, account_key="different")),
+            ("unknown account", 20, 70, reading(NOW, 60, account_key=None)),
+            ("new reset", 20, 70, reading(NOW, 60, reset=RESET + 86_400)),
+            ("quota increased", 20, 70, reading(NOW, 95)),
+            ("below minimum hours", 5, 70, reading(NOW, 60)),
+            ("below precision threshold", 20, 70, reading(NOW, 69)),
+            ("outside lookback", 49, 70, reading(NOW, 60)),
+            ("exhausted", 20, 70, reading(NOW, 0)),
+        ):
+            start = NOW - dt.timedelta(hours=span)
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory, patch(
+                "dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+                side_effect=[reading(start, older), current],
+            ):
+                runtime = Path(directory)
+                get_subscription(runtime, now=start)
+                latest = get_subscription(runtime, now=NOW)
+                self.assertIsNone(weekly_quota_view(latest, NOW)["outlook"])
+
+    def test_zero_difference_is_not_missing_or_negative_zero(self):
+        start = NOW - dt.timedelta(seconds=113780)
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+            side_effect=[reading(start, 40), reading(NOW, 30)],
+        ):
+            runtime = Path(directory)
+            get_subscription(runtime, now=start)
+            view = weekly_quota_view(get_subscription(runtime, now=NOW), NOW)
+            self.assertEqual(view["outlook_state"], "ready")
+            self.assertEqual(view["outlook_minutes"], 0)
+            self.assertEqual(view["outlook"], "0m")
+
+    def test_launchd_default_and_explicit_local_codex_share_the_same_quota(self):
+        start = NOW - dt.timedelta(seconds=83690)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"PATH": "/usr/bin"}), patch(
+            "dashboard_core.subscription_quota.Path.home", return_value=Path(directory),
+        ), patch("dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+                 side_effect=[reading(start, 70), reading(NOW, 60)]) as fetch:
+            runtime = Path(directory)
+            executable = runtime / ".local/bin/codex"
+            executable.parent.mkdir(parents=True)
+            executable.touch(mode=0o700)
+            # Other machine-wide installations must not affect this isolated check.
+            with patch("dashboard_core.subscription_quota.os.access", side_effect=lambda path, _: path == executable):
+                get_subscription(runtime, codex_binary="codex", now=start)
+                get_subscription(runtime, codex_binary=executable, now=NOW)
+                latest = get_subscription(runtime, codex_binary="codex", now=NOW)
+            self.assertEqual(weekly_quota_view(latest, NOW)["outlook"], "1d 20h 40m")
+            self.assertEqual(fetch.call_count, 2)
+            self.assertTrue(all(call.kwargs["codex_binary"] == str(executable) for call in fetch.call_args_list))
+
+    def test_lookup_off_does_not_read_or_write_a_cache(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "dashboard_core.subscription_quota.fetch_chatgpt_subscription_usage",
+        ) as fetch:
+            runtime = Path(directory)
+            view = weekly_quota_view(get_subscription(runtime, now=NOW, mode="off"), NOW)
+            self.assertEqual(view["state"], "not_applicable")
+            self.assertEqual(list(runtime.iterdir()), [])
+            fetch.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

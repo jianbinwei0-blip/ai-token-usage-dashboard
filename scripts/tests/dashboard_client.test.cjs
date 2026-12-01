@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const template = fs.readFileSync(path.join(__dirname, '../../dashboard/index.html'), 'utf8');
 const program = template.slice(template.lastIndexOf('<script>') + '<script>'.length, template.lastIndexOf('</script>'));
+const quotaProgram = template.match(/<script id="weeklyQuotaClient">([\s\S]*?)<\/script>/)[1];
 
 class Element {
   constructor() { this.value = ''; this.textContent = ''; this.innerHTML = ''; this.children = []; this.style = {}; this.listeners = {}; this.classList = {add() {}, toggle() {}}; }
@@ -21,7 +22,7 @@ const storage = (initial = {}) => {
   const values = new Map(Object.entries(initial));
   return {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key)};
 };
-function dashboard({dataset = {}, now = '2026-11-03T12:00:00', fetch = async () => {throw new Error('offline');}, saved = {}} = {}) {
+function dashboard({dataset = {}, now = '2026-11-03T12:00:00', fetch = async () => {throw new Error('offline');}, saved = {}, loadQuota = false} = {}) {
   const elements = new Map();
   for (const match of template.matchAll(/\bid="([^"]+)"/g)) elements.set(match[1], new Element());
   elements.get('usageDataset').textContent = JSON.stringify(dataset);
@@ -31,8 +32,9 @@ function dashboard({dataset = {}, now = '2026-11-03T12:00:00', fetch = async () 
   const document = {getElementById: id => elements.get(id) ?? null, querySelectorAll: () => [], createElement: () => new Element(), visibilityState: 'visible', addEventListener() {}};
   const window = {setTimeout: (fn, delay) => {const id = ++serial; timers.set(id, {fn, delay}); return id;}, clearTimeout: id => timers.delete(id), location: {reload: () => reloads++}, addEventListener() {}};
   const context = vm.createContext({document, window, localStorage: storage(saved), sessionStorage: storage({'aiTokenDashboardAutoRecalcPending': '1'}), fetch, AbortController, Date: Clock, console, Intl});
+  if (loadQuota) vm.runInContext(quotaProgram, context);
   vm.runInContext(program, context);
-  return {elements, timers, context, evaluate: expr => vm.runInContext(expr, context), get reloads() { return reloads; }, async tick() {await new Promise(resolve => setImmediate(resolve));}};
+  return {elements, timers, context, evaluate: expr => vm.runInContext(expr, context), setNow: value => { now = value; }, get reloads() { return reloads; }, async tick() {await new Promise(resolve => setImmediate(resolve));}};
 }
 const row = (date, total = 110, model = 'gpt-6-astra') => ({date, sessions: 1, input_tokens: total - 10, output_tokens: 10, cached_tokens: 0, total_tokens: total, total_cost_usd: 0.0015, cost_complete: true, breakdown_rows: [{agent_cli: 'codex', model, sessions: 1, total_tokens: total, total_cost_usd: 0.0015, cost_complete: true}]});
 
@@ -130,4 +132,113 @@ test('calendar and rolling presets cross years while month comparisons cap short
   assert.equal(january.elements.get('usageRangeFrom').value, '2026-12-28');
   const march = dashboard({now: '2028-03-31T12:00:00'});
   assert.deepEqual(JSON.parse(march.evaluate('JSON.stringify(comparisonRange(parseIsoDate("2028-03-01"), parseIsoDate("2028-03-31"), "mtd").map(toIsoDate))')), ['2028-02-01', '2028-02-29']);
+});
+
+const quotaNow = '2026-11-30T12:00:00Z';
+const readyQuota = {
+  state: 'ok', remaining_percent: 60, reset: '3d 22h 49m', resets_at: Date.parse('2026-12-04T10:49:00Z') / 1000,
+  outlook: '1d 20h 40m', outlook_minutes: 2680, outlook_state: 'ready', daily_budget_percent: 15.19,
+};
+const quotaReply = payload => ({ok: true, json: async () => payload});
+const quotaDashboard = fetch => dashboard({now: quotaNow, fetch, loadQuota: true, dataset: {providers: {
+  codex: {rows: [row('2026-11-30')]}, pi: {rows: [row('2026-11-29')]},
+}}});
+async function runQuotaTimer(app, delay = 60_000) {
+  const entry = [...app.timers].find(([, timer]) => timer.delay === delay);
+  assert.ok(entry, `expected a timer at ${delay}ms`);
+  const [id, timer] = entry;
+  app.timers.delete(id);
+  timer.fn();
+  await app.tick();
+}
+
+test('weekly quota polls independently and renders the exact signed outlook and reset', async () => {
+  const requests = [];
+  let payload = readyQuota;
+  const app = quotaDashboard(async (url, {method, cache}) => {
+    requests.push({url, method, cache});
+    return quotaReply(payload);
+  });
+  await app.tick();
+  const el = id => app.elements.get(`weeklyQuota${id}`);
+  assert.equal(el('').hidden, false);
+  assert.equal(el('Remaining').textContent, '60%');
+  assert.equal(el('Reset').textContent, '3d 22h 49m');
+  assert.equal(el('Outlook').textContent, '1d 20h 40m');
+  assert.equal(el('Hint').hidden, false);
+  assert.equal(el('Budget').textContent, 'Daily budget: 15.2% of weekly allowance per day.');
+  app.evaluate('applyPresetRange("mtd"); applyProviderAndRefresh("pi");');
+  assert.equal(app.elements.get('usageProvider').value, 'pi');
+  assert.equal(el('Outlook').textContent, '1d 20h 40m');
+  const request = {url: '/weekly-quota', method: 'GET', cache: 'no-store'};
+  assert.deepEqual(requests, [request]);
+
+  app.setNow('2026-11-30T12:01:00Z');
+  payload = {...readyQuota, reset: '3d 22h 48m', outlook: '-1d 20h 40m', outlook_minutes: -2680, daily_budget_percent: null};
+  await runQuotaTimer(app);
+  assert.deepEqual(requests, [request, request]);
+  assert.equal(el('Reset').textContent, '3d 22h 48m');
+  assert.equal(el('Outlook').textContent, '-1d 20h 40m');
+  assert.equal(el('Budget').hidden, true);
+  assert.equal(app.reloads, 0);
+});
+
+test('weekly quota drops the forecast while learning or stale and hides when disabled', async () => {
+  const responses = [readyQuota, {...readyQuota, outlook_state: 'learning'}, {...readyQuota, state: 'stale'}, {...readyQuota, state: 'not_applicable'}];
+  const app = quotaDashboard(async () => quotaReply(responses.shift()));
+  await app.tick();
+  const el = id => app.elements.get(`weeklyQuota${id}`);
+  assert.equal(el('Outlook').textContent, '1d 20h 40m');
+
+  await runQuotaTimer(app);
+  assert.match(el('Outlook').textContent, /learning/i);
+  assert.equal(el('Hint').hidden, true);
+  assert.equal(el('Budget').hidden, false);
+
+  await runQuotaTimer(app);
+  assert.match(el('Outlook').textContent, /stale/i);
+  assert.equal(el('Remaining').textContent, '60% (last known)');
+  assert.equal(el('Reset').textContent, 'Unavailable');
+  assert.equal(el('Notes').hidden, true);
+
+  await runQuotaTimer(app);
+  assert.equal(el('').hidden, true);
+  assert.equal(el('Outlook').textContent, 'Unavailable');
+});
+
+test('a displayed outlook expires at its reset without waiting for the next poll', async () => {
+  const reset = '2026-11-30T12:00:30Z';
+  const payload = {...readyQuota, reset: 'now', resets_at: Date.parse(reset) / 1000};
+  const app = quotaDashboard(async () => quotaReply(payload));
+  const outlook = app.elements.get('weeklyQuotaOutlook');
+  await app.tick();
+  assert.equal(outlook.textContent, '1d 20h 40m');
+  app.setNow(reset);
+  await runQuotaTimer(app, 30_000);
+  assert.match(outlook.textContent, /new quota window/i);
+  assert.equal(app.elements.get('weeklyQuotaReset').textContent, 'Reached');
+  await runQuotaTimer(app);
+  assert.match(outlook.textContent, /new quota window/i);
+});
+
+test('failed and timed-out quota polls remove the old outlook and retry', async () => {
+  let failure;
+  const app = quotaDashboard(async (url, {signal}) => {
+    if (failure === 'offline') throw new Error('offline');
+    if (failure === 'hung') return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('timeout'))));
+    return quotaReply(readyQuota);
+  });
+  const outlook = app.elements.get('weeklyQuotaOutlook');
+  await app.tick();
+  assert.equal(outlook.textContent, '1d 20h 40m');
+  for (const mode of ['offline', 'hung']) {
+    failure = mode;
+    await runQuotaTimer(app);
+    if (mode === 'hung') await runQuotaTimer(app, 20_000);
+    assert.equal(outlook.textContent, 'Unavailable');
+    assert.equal(app.elements.get('weeklyQuotaNotes').hidden, true);
+    failure = undefined;
+    await runQuotaTimer(app);
+    assert.equal(outlook.textContent, '1d 20h 40m');
+  }
 });

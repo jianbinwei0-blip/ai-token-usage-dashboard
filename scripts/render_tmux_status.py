@@ -19,15 +19,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from dashboard_core.chatgpt_subscription import (
-    SUBSCRIPTION_SNAPSHOT_VERSION,
-    fetch_chatgpt_subscription_usage,
-    reconcile_chatgpt_subscription_usage,
-)
+from dashboard_core.chatgpt_subscription import SUBSCRIPTION_SNAPSHOT_VERSION
 from dashboard_core.config import DashboardConfig
 from dashboard_core.pipeline import recalc_dashboard
 from dashboard_core.runtime_html import seed_runtime_html
-from dashboard_core.tmux_status import build_tmux_status_snapshot, cost_explanation, next_refresh_boundary, read_snapshot, render_tmux_status
+from dashboard_core.subscription_quota import get_subscription, stale_legacy_subscription
+from dashboard_core.tmux_status import (
+    build_tmux_status_snapshot, cost_explanation, next_refresh_boundary, parse_iso_datetime, read_snapshot, render_tmux_status,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -96,8 +95,6 @@ def snapshot_is_fresh(
     if not isinstance(snapshot, dict):
         return False
     generated_at = snapshot.get("generated_at")
-    from dashboard_core.tmux_status import parse_iso_datetime
-
     if int(snapshot.get("version") or 0) < 3:
         return False
     subscription_enabled = chatgpt_usage == "auto"
@@ -137,69 +134,11 @@ def effective_now() -> dt.datetime:
     return dt.datetime.now().astimezone()
 
 
-def refresh_subscription_snapshot(
-    previous_snapshot: dict | None,
-    *,
-    codex_binary: str,
-    timeout_seconds: float,
-    now: dt.datetime | None = None,
-) -> dict:
-    attempted_at = now or effective_now()
-    previous = previous_snapshot.get("subscription") if isinstance(previous_snapshot, dict) else None
-    previous_subscription = previous if isinstance(previous, dict) else None
-    try:
-        current = fetch_chatgpt_subscription_usage(
-            codex_binary=codex_binary,
-            timeout_seconds=timeout_seconds,
-            now=attempted_at,
-        )
-        return reconcile_chatgpt_subscription_usage(
-            current,
-            previous_subscription,
-            now=attempted_at,
-        )
-    except Exception:
-        if previous_subscription is not None:
-            fallback = dict(previous_subscription)
-            if (
-                str(fallback.get("account_type") or "").strip().lower() == "chatgpt"
-                and isinstance(fallback.get("limits"), list)
-                and fallback.get("limits")
-            ):
-                fallback["state"] = "stale"
-            fallback["last_attempted_at"] = attempted_at.astimezone(dt.timezone.utc).isoformat()
-            return reconcile_chatgpt_subscription_usage(fallback, previous_subscription, now=attempted_at)
-        return {
-            "version": SUBSCRIPTION_SNAPSHOT_VERSION,
-            "state": "unavailable",
-            "fetched_at": attempted_at.astimezone(dt.timezone.utc).isoformat(),
-            "account_type": None,
-        }
-
-
-def refresh_snapshot(
-    config: DashboardConfig,
-    scope: str,
-    range_preset: str,
-    *,
-    previous_snapshot: dict | None = None,
-    chatgpt_usage: str = "auto",
-    codex_binary: str = "codex",
-    chatgpt_timeout_seconds: float = 3.0,
-) -> dict:
+def refresh_snapshot(config: DashboardConfig, scope: str, range_preset: str) -> dict:
     payload = recalc_dashboard(config, include_dataset=True)
     dataset_payload = payload.get("dataset") or {}
     timings_ms = payload.get("timings_ms") if isinstance(payload.get("timings_ms"), dict) else {}
-    snapshot = build_tmux_status_snapshot(dataset_payload, timings_ms, scope=scope, range_preset=range_preset)
-    subscription_enabled = chatgpt_usage == "auto"
-    snapshot["subscription_enabled"] = subscription_enabled
-    if subscription_enabled:
-        snapshot["subscription"] = refresh_subscription_snapshot(
-            previous_snapshot,
-            codex_binary=codex_binary,
-            timeout_seconds=chatgpt_timeout_seconds,
-        )
-    return snapshot
+    return build_tmux_status_snapshot(dataset_payload, timings_ms, scope=scope, range_preset=range_preset)
 
 
 def render_error_from_cache(
@@ -233,34 +172,47 @@ def main() -> int:
     config = build_config()
 
     with file_lock(lock_path):
-        snapshot = read_snapshot(cache_path)
+        previous = read_snapshot(cache_path)
+        snapshot = dict(previous or {})
         if not snapshot_is_fresh(
-            snapshot,
+            previous,
             scope=args.scope,
             range_preset=args.range_preset,
             refresh_interval_minutes=args.refresh_interval_minutes,
             chatgpt_usage=args.chatgpt_usage,
         ):
             try:
-                snapshot = refresh_snapshot(
-                    config,
-                    args.scope,
-                    args.range_preset,
-                    previous_snapshot=snapshot,
-                    chatgpt_usage=args.chatgpt_usage,
-                    codex_binary=args.codex_bin,
-                    chatgpt_timeout_seconds=args.chatgpt_timeout_seconds,
-                )
-                atomic_write_json(cache_path, snapshot)
+                snapshot = refresh_snapshot(config, args.scope, args.range_preset)
             except Exception:
                 print(
                     render_error_from_cache(
-                        snapshot,
+                        previous,
                         args.max_width,
                         use_tmux_style=args.tmux_style,
                         refresh_interval_minutes=args.refresh_interval_minutes,
                     )
                 )
+                return 0
+
+        snapshot["subscription_enabled"] = args.chatgpt_usage == "auto"
+        if snapshot["subscription_enabled"]:
+            subscription = get_subscription(
+                config.runtime_dir or REPO_ROOT, mode=args.chatgpt_usage,
+                codex_binary=args.codex_bin, timeout_seconds=args.chatgpt_timeout_seconds,
+            )
+            old_subscription = (previous or {}).get("subscription")
+            if (isinstance(old_subscription, dict) and subscription.get("state") == "unavailable"
+                    and subscription.get("account_type") is None):
+                subscription = stale_legacy_subscription(
+                    old_subscription, parse_iso_datetime(subscription.get("fetched_at")) or effective_now(),
+                )
+            snapshot["subscription"] = subscription
+        if snapshot != previous:
+            try:
+                atomic_write_json(cache_path, snapshot)
+            except OSError:
+                print(render_error_from_cache(previous, args.max_width, use_tmux_style=args.tmux_style,
+                                              refresh_interval_minutes=args.refresh_interval_minutes))
                 return 0
 
     if args.explain_cost:

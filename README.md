@@ -22,7 +22,8 @@ Supports Codex, Claude, PI Coding Agent, and DeepSeek Harness.
 - Current-local-day calendar presets, including genuinely empty current periods; All Available keeps the observed-history range
 - Shared saved settings, a read-only setup doctor, and validated durable-history migration/export/restore
 - Compact tmux status rendering for Today/MTD total tokens, MTD cost, and ChatGPT subscription quota/reset information via `scripts/render_tmux_status.py`, aligned to 5-minute refresh boundaries
-- Native macOS usage island with compact/expanded layouts, quota/credits, token and cost totals, refresh status, RAM and disk, powered by the same collector and formatter
+- Codex weekly quota overview on the dashboard and Usage Island with a shared, signed minute-level forecast through reset
+- Native macOS Usage Island with compact/expanded layouts, quota/credits, token and cost totals, refresh status, RAM and disk, powered by the same collector and formatter
 
 ## Project Structure
 
@@ -116,6 +117,14 @@ OpenAI's current GPT-5.6 Sol promotional rates are guaranteed at least through N
 Native session costs and explicit pricing-file overrides retain precedence. OpenAI rates apply to Codex and PI, with DSH using the same fallback rates. Derived costs are estimates, not invoices: they do not infer long-context premiums (over 272K input tokens per request), Batch/Flex discounts, Fast/Ultrafast mode, regional uplifts, or historical rate changes from session totals. Unlisted legacy families may still use the existing coarse fallback rates; this is not an exhaustive model catalog.
 
 Pricing changes invalidate saved derived Codex costs on the next recalculation, including retained history whose source logs have been deleted, even when a pricing override keeps the same version.
+
+## Weekly quota outlook
+
+The dashboard shows live Codex weekly subscription quota separately from the token report’s calendar weeks and filters. In Usage Island, the compact Week left indicator shows the forecast status and the expanded view shows the same minute-level outlook as the dashboard.
+
+**Weekly outlook** is the estimated run-out time minus the reset time at your recent pace. If the reset is in `3d 22h 49m`, `1d 20h 40m` means that much estimated time to spare and `-1d 20h 40m` means that much time short. `0m` means no clear buffer. This is an estimate from measured quota changes, not a token-count conversion or quota that carries over.
+
+The two surfaces share Codex quota lookups on five-minute boundaries. Forecasts use up to 48 hours of readings from the same account and reset window, with at least six hours and two percentage points of observed use. New or stale readings with insufficient context do not produce a numeric forecast. The history is held locally in `tmp/chatgpt_quota.v1.*.json` under the shared runtime; it is separate from retained token history. Turn quota lookup off with `AI_USAGE_CHATGPT_USAGE=off`.
 
 ## Tmux Status Line
 

@@ -28,6 +28,8 @@ from dashboard_core.collectors import (
 from dashboard_core.config import DashboardConfig
 from dashboard_core.models import DailyTotals
 from dashboard_core.pipeline import recalc_dashboard as recalc_dashboard_pipeline
+from dashboard_core.subscription_quota import get_subscription
+from dashboard_core.tmux_status import weekly_quota_view
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG = DashboardConfig.from_env(REPO_ROOT)
@@ -227,6 +229,10 @@ class Handler(BaseHTTPRequestHandler):
                     "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
                 }
             )
+            return
+
+        if path == "/weekly-quota":
+            self._write_json(weekly_quota_view(get_subscription(CONFIG.runtime_dir or REPO_ROOT)))
             return
 
         if path == "/recalc":

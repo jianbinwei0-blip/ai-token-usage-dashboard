@@ -3,8 +3,9 @@
 ## Sub-features
 
 Today/MTD tokens, estimated MTD cost, plan, weekly-only quota/reset countdown,
-credits, authoritative available resets, local expiration/time-zone labels,
-explicit No expiration versus Not reported, and incomplete/expired detail notes.
+signed weekly outlook, credits, authoritative available resets, local
+expiration/time-zone labels, explicit No expiration versus Not reported, and
+incomplete/expired detail notes.
 
 ## How to get to it (user POV)
 
@@ -22,10 +23,27 @@ adds stale, expired and incomplete reset details. Inspect dates and clipping in
 expanded.png and expanded-preview.png; the native core suite covers date/DST
 formatting. Require all bridge assertions and native smoke checks to pass.
 
+For weekly outlook, `pstack-bridge-matrix.json` retains each normalized
+subscription fixture and its packaged adapter payload. The baseline requires
+`2680` → `1d 20h 40m`; `weeklyOutlookVariants` adds `-2680` → `-1d 20h 40m`,
+`0` → `0m` (with quota still available), and a legacy cache with no forecast
+value. Values must carry the fixture's exact reset epoch. Usage staleness alone
+preserves the outlook; stale quota and a failed refresh suppress it even with
+`2680` in the fixture. The replay ledger records the failed invocation. Missing
+cache supplies no outlook.
+
+Look for **Weekly outlook** (`usage-details-metric-weekly-outlook`) showing
+`1d 20h 40m` in the baseline expanded capture. In the warnings capture the row
+should be absent despite that same value in the fixture. The driver checks each
+`pstack-adapter.json` payload; visual review of the actual app captures is
+separate from the bridge assertions. Negative, zero and legacy variants are
+adapter-only.
+
 ## Gotchas
 
 Subscription/cache values are synthetic at an existing production boundary,
-not a live plan/credit lookup. No credentials or invoice validation. Display
-rounding is intentional (fixture MTD cost displays $2 despite exact ledger
-spend $1.759); collector proof retains the exact value. This is usage valuation,
-not a subscription charge. Date/time-zone output is local to the current run.
+not a live plan/credit lookup or proof of how recent pace is calculated. No
+credentials or invoice validation. Display rounding is intentional (fixture MTD
+cost displays $2 despite exact ledger spend $1.759); collector proof retains
+the exact value. This is usage valuation, not a subscription charge.
+Date/time-zone output is local to the current run.
