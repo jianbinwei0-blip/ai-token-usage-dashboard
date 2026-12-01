@@ -13,7 +13,8 @@ concurrency:
 
 jobs:
   accounting:
-    runs-on: ubuntu-latest
+    # setup-python publishes Python 3.9 for Ubuntu 24.04, but not 26.04.
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       matrix:
         python: ['3.9', '3.14']
