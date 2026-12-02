@@ -168,9 +168,8 @@ def _observe(subscription: dict, previous: dict, now: dt.datetime) -> dict:
             prior_usage = _sample_usage(prior_samples)
 
     recent_usage = _sample_usage(samples)
-    measured = _supports_rate(*recent_usage)
     seconds_left = reset - timestamp
-    if measured:
+    if _supports_rate(*recent_usage):
         elapsed, used = recent_usage
     else:
         # Don't extrapolate a brief or one-point drop over the rest of the week
@@ -183,8 +182,7 @@ def _observe(subscription: dict, previous: dict, now: dt.datetime) -> dict:
         )
     minutes = project_quota_outlook_minutes(remaining, elapsed, used, seconds_left)
     if minutes is not None:
-        key = "weekly_outlook_minutes" if measured else "weekly_outlook_estimate_minutes"
-        subscription[key] = minutes
+        subscription["weekly_outlook_minutes"] = minutes
     return history
 
 

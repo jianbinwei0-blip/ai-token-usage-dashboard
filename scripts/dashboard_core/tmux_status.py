@@ -598,20 +598,18 @@ def weekly_quota_view(subscription: Any, now: dt.datetime | None = None) -> dict
     if seconds_left >= 86_400:
         view["daily_budget_percent"] = remaining * 86_400 / seconds_left
     minutes = subscription.get("weekly_outlook_minutes")
-    if type(minutes) is int:
-        view.update(outlook_state="ready", outlook_minutes=minutes, outlook=format_signed_minutes(minutes))
-        return view
-
-    estimate = subscription.get("weekly_outlook_estimate_minutes")
-    if (type(estimate) is not int and type(window.get("remaining_percent")) is int
+    if type(minutes) is not int:
+        # Older snapshots stored forecasts from fallback evidence separately.
+        minutes = subscription.get("weekly_outlook_estimate_minutes")
+    if (type(minutes) is not int and type(window.get("remaining_percent")) is int
             and 0 < remaining < 100 and not subscription.get("weekly_quota_replenished")):
         # Bootstrap from used quota and the known start of the weekly window.
         # This also works on a fresh cached snapshot without waiting for a lookup.
         seconds_at_reading = reset - int(fetched.timestamp())
         elapsed, used = weekly_window_usage(remaining, seconds_at_reading)
-        estimate = project_quota_outlook_minutes(remaining, elapsed, used, seconds_at_reading)
-    if type(estimate) is int:
-        view.update(outlook_state="provisional", outlook_minutes=estimate, outlook=format_signed_minutes(estimate))
+        minutes = project_quota_outlook_minutes(remaining, elapsed, used, seconds_at_reading)
+    if type(minutes) is int:
+        view.update(outlook_state="ready", outlook_minutes=minutes, outlook=format_signed_minutes(minutes))
     else:
         view["outlook_state"] = "no_pace"
     return view

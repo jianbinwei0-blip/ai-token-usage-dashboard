@@ -55,7 +55,7 @@ python3 "$H" bridge "$RUN"
 python3 "$H" native "$RUN"
 ```
 Bridge proves eleven account/freshness/failure cases and the real RAM/disk helper.
-Native runs baseline, early outlook, daily budget and warning fixtures through the in-app smoke:
+Native runs baseline, first-reading outlook, daily budget and warning fixtures through the in-app smoke:
 same-position wing clicks, detail clicks, actual Refresh dispatch, Escape,
 compact/expanded focus/anchoring on all connected displays, and hide/show.
 Locked/inactive sessions retain partial evidence but native returns BLOCKED (exit 2).

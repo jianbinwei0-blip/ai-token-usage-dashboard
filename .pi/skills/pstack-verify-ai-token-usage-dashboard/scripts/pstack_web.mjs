@@ -175,28 +175,30 @@ try{
  const quotaText=`(()=>{const el=id=>document.getElementById(id),outlook=el('weeklyQuotaOutlook');return {
    visible:!el('weeklyQuota').hidden&&outlook.getClientRects().length>0,
    remaining:el('weeklyQuotaRemaining').textContent.trim(),reset:el('weeklyQuotaReset').textContent.trim(),
-   outlook:outlook.textContent.trim(),tone:outlook.dataset.tone};})()`;
+   outlook:outlook.textContent.trim(),tone:outlook.dataset.tone,color:getComputedStyle(outlook).color};})()`;
+ const quotaColors=new Set();
  for(const [variant,minutes,left,outlook,tone] of [
-  ['provisional',2680,60,'1d 20h 40m','neutral'],
   ['positive',2680,60,'1d 20h 40m','spare'],
   ['negative',-2680,30,'-1d 20h 40m','short'],
+  ['zero',0,60,'0m','tight'],
   ['daily-budget',null,100,null,'neutral'],
  ]){
-  const provisional=variant==='provisional',budgetOnly=variant==='daily-budget';
-  const display=budgetOnly?'Daily budget: 25% / day':provisional?`Early estimate: ${outlook}`:outlook;
+  const display=outlook??'Daily budget: 25% / day';
   quotaReplay={state:'ok',remaining_percent:left,reset:'3d 22h 49m',resets_at:Math.floor(Date.now()/1000)+341340,
-   outlook_state:budgetOnly?'no_pace':provisional?'provisional':'ready',outlook_minutes:minutes,outlook,daily_budget_percent:left/4};
+   outlook_state:outlook===null?'no_pace':'ready',outlook_minutes:minutes,outlook,daily_budget_percent:left/4};
   const before=navigations;
   await send('Page.reload');
   await until(`${readyExpression}&&document.getElementById('weeklyQuotaOutlook')?.textContent===${JSON.stringify(display)}`,
    'weekly quota '+variant,()=>navigations>=before+2);
-  const quota=await evaluate(quotaText);
+  const {color,...quota}=await evaluate(quotaText);
   assert.deepEqual(quota,{visible:true,remaining:`${left}%`,reset:'3d 22h 49m',outlook:display,tone});
+  quotaColors.add(color);
   await choose('#usageProvider',(await snapshot()).provider==='pi'?'combined':'pi');
-  assert.deepEqual(await evaluate(quotaText),quota,'Account quota must not change with the token filter');
-  actions.push({step:'pstack-weekly-quota-'+variant,fixture:'normalized HTTP replay',quota});
+  assert.deepEqual(await evaluate(quotaText),{...quota,color},'Account quota must not change with the token filter');
+  actions.push({step:'pstack-weekly-quota-'+variant,fixture:'normalized HTTP replay',quota:{...quota,color}});
   await capture('pstack-weekly-quota-'+variant+'.png');
  }
+ assert.equal(quotaColors.size,4,'Positive, negative, zero and daily budget must use distinct rendered colors');
  assert(network.length>0&&network.every(r=>r.status===200&&r.serverTiming),'Real browser refresh and timing evidence missing');
  assert.equal(errors.length,0,errors.join('\n'));assert.equal(doctor().ok,true);
  outcome={ok:true,origin:state.url,browser:(await send('Browser.getVersion',{},null)).product,actions,recalcResponses:network,blockedExternalOrigins:[...new Set(blocked)],runtimeErrors:errors};

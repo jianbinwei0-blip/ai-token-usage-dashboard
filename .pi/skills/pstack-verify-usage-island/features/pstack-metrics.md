@@ -26,8 +26,8 @@ formatting. Require all bridge assertions and native smoke checks to pass.
 For weekly outlook, `pstack-bridge-matrix.json` retains each normalized
 subscription fixture and its packaged adapter payload. The baseline requires
 `2680` → `1d 20h 40m`; `weeklyOutlookVariants` adds `-2680` → `-1d 20h 40m`,
-`0` → `0m` (with quota still available), a first reading that yields an early
-estimate, and an untouched window with no numeric forecast but a daily quota
+`0` → `0m` (with quota still available), a first reading that yields a negative
+forecast, and an untouched window with no numeric forecast but a daily quota
 budget. Values must carry the fixture's exact reset epoch. Usage staleness alone
 preserves the outlook; stale quota and a failed refresh suppress it even with
 `2680` in the fixture. The replay ledger records the failed invocation. Missing
@@ -36,8 +36,8 @@ cache supplies no outlook.
 Look for **Weekly outlook** (`usage-details-metric-weekly-outlook`) showing
 **✅ On pace** beside `1d 20h 40m` in the baseline expanded capture, with the
 duration aligned to the Weekly reset countdown. The note explains that the quota
-resets that long before it would run out at this pace. In the early-outlook
-capture it should show **🧮 Early estimate** beside `14h 57m`. The untouched
+resets that long before it would run out at this pace. The first-reading outlook
+capture should show **⚠️ At risk** beside `-21h 38m`, both in red. The untouched
 window should show **📅 Daily budget** near `47.1% / day` with no forecast.
 In the warnings capture it should show **🕒 Stale quota** with no duration,
 despite the fixture's forecast value. The driver checks each

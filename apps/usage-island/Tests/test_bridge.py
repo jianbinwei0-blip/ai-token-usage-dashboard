@@ -75,18 +75,18 @@ class BridgeTests(unittest.TestCase):
         subscription["state"] = "stale"
         self.assertIsNone(self.result()["weekly_outlook"])
 
-    def test_early_weekly_outlook_is_distinct_from_a_measured_forecast(self):
+    def test_first_reading_and_older_cache_use_the_standard_forecast(self):
         subscription = self.snapshot["subscription"]
         week = subscription["limits"][0]["secondary"]
         reset = int((self.now + dt.timedelta(days=3, hours=22, minutes=49)).timestamp())
         week.update(resets_at=reset, remaining_percent=60)
         self.assertEqual(self.result()["weekly_outlook"],
-                         {"resets_at": reset, "minutes": 897, "value": "14h 57m", "provisional": True})
+                         {"resets_at": reset, "minutes": 897, "value": "14h 57m"})
         week["remaining_percent"] = 100
         self.assertIsNone(self.result()["weekly_outlook"]["minutes"])
         subscription["weekly_outlook_estimate_minutes"] = -3120
         self.assertEqual(self.result()["weekly_outlook"],
-                         {"resets_at": reset, "minutes": -3120, "value": "-2d 4h", "provisional": True})
+                         {"resets_at": reset, "minutes": -3120, "value": "-2d 4h"})
         self.assertIsNone(self.result(failed=True)["weekly_outlook"])
         subscription["state"] = "stale"
         self.assertIsNone(self.result()["weekly_outlook"])

@@ -31,7 +31,7 @@ FIXTURES = REPO / ".pi/skills/pstack-verify-ai-token-usage-dashboard/scripts/pst
 CHILDREN: dict[int, subprocess.Popen] = {}
 POSITIVE_OUTLOOK = (2680, "1d 20h 40m")
 OUTLOOK_VARIANTS = {"negative-outlook": (-2680, "-1d 20h 40m"), "zero-outlook": (0, "0m"),
-                    "early-outlook": (897, "14h 57m"), "no-history-outlook": (None, None)}
+                    "first-reading-outlook": (-1298, "-21h 38m"), "no-history-outlook": (None, None)}
 
 
 def save(path, value):
@@ -292,12 +292,12 @@ def scenario(state, name):
             {"count": 1, "expires_at": None, "does_not_expire": True},
             {"count": 1, "expires_at": None, "does_not_expire": False}],
     }
-    if name not in {"early-outlook", "no-history-outlook", "zero-quota", "signed-out"}:
+    if name not in {"first-reading-outlook", "no-history-outlook", "zero-quota", "signed-out"}:
         # Retain the positive input even in stale/error fixtures to test suppression.
         data["subscription"]["weekly_outlook_minutes"] = OUTLOOK_VARIANTS.get(name, POSITIVE_OUTLOOK)[0]
-    if name == "early-outlook":
+    if name == "first-reading-outlook":
         reset = int((now + dt.timedelta(days=3, hours=22, minutes=49)).timestamp())
-        data["subscription"]["limits"][0]["secondary"].update(remaining_percent=60, resets_at=reset)
+        data["subscription"]["limits"][0]["secondary"].update(remaining_percent=50, resets_at=reset)
     if name == "no-history-outlook":
         data["subscription"]["limits"][0]["secondary"]["remaining_percent"] = 100
     if name in {"stale-usage", "warnings"}:
@@ -326,8 +326,6 @@ def assert_weekly_outlook(name, fixture, payload):
     minutes, value = OUTLOOK_VARIANTS.get(name, POSITIVE_OUTLOOK)
     reset = fixture["subscription"]["limits"][0]["secondary"]["resets_at"]
     expected = {"resets_at": reset, "minutes": minutes, "value": value}
-    if name == "early-outlook":
-        expected["provisional"] = True
     if name == "no-history-outlook":
         read_at = dt.datetime.fromisoformat(payload["read_at"]).timestamp()
         expected["daily_budget_percent"] = 100 * 86_400 / (reset - read_at)
@@ -555,7 +553,7 @@ def matrix(run, state):
 def native(run, state, *, preview=False):
     doctor(run, state)
     results = []
-    for name in ["baseline", "early-outlook", "no-history-outlook", "warnings"]:
+    for name in ["baseline", "first-reading-outlook", "no-history-outlook", "warnings"]:
         stop_owned(run, state)
         fixture = set_case(run, state, name)
         output = run / "pstack-evidence" / f"pstack-native-{name}-{time.time_ns()}"
@@ -597,7 +595,7 @@ def native(run, state, *, preview=False):
             assert not payload["pricing_complete"] and not payload["reset_credits"]["details_complete"]
         else:
             assert payload["health"] == payload["subscription_state"] == "ok"
-            assert field_values(payload)["weekly"] == ("60% left" if name == "early-outlook" else "100% left")
+            assert field_values(payload)["weekly"] == ("50% left" if name == "first-reading-outlook" else "100% left")
         results.append({"case": name, "ok": True, "checks": len(checks), "evidence": str(output.relative_to(run)),
                         "coverage": "offscreen-and-locked-startup" if report["skipped"] else "interactive-smoke",
                         "skipped": report["skipped"], "suspended": info["suspended"]})

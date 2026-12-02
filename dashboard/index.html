@@ -25,6 +25,7 @@
       --accent-2: #d7e4ff;
       --accent-3: #bcd3f6;
       --success: #b5d9c1;
+      --danger: #f39a96;
       --activity-overnight: #7487f7;
       --activity-morning: #d9b76f;
       --activity-afternoon: #8ebd8d;
@@ -375,7 +376,8 @@
     }
 
     #weeklyQuotaOutlook[data-tone="spare"] { color: var(--success); }
-    #weeklyQuotaOutlook[data-tone="short"] { color: var(--activity-morning); }
+    #weeklyQuotaOutlook[data-tone="tight"] { color: var(--activity-morning); }
+    #weeklyQuotaOutlook[data-tone="short"] { color: var(--danger); }
 
     .weekly-quota__notes {
       flex-basis: 100%;
@@ -2487,7 +2489,6 @@
       const hint = document.getElementById("weeklyQuotaHint");
       const budget = document.getElementById("weeklyQuotaBudget");
       const signHint = "At your recent pace, positive means quota to spare at reset; negative means running out before reset.";
-      const provisionalHint = `Based on available quota usage. This estimate will update with more readings. ${signHint}`;
       let resetTimer;
 
       const render = (quota) => {
@@ -2498,19 +2499,18 @@
         const expired = state === "ok" && untilReset <= 0;
         const exhausted = current && remaining_percent === 0;
         const hasRemaining = (state === "ok" || state === "stale") && Number.isFinite(remaining_percent);
-        const provisional = outlook_state === "provisional";
-        const forecast = current && !exhausted && (outlook_state === "ready" || provisional)
+        // Older servers can still send "provisional" until they restart.
+        const forecast = current && !exhausted && (outlook_state === "ready" || outlook_state === "provisional")
           && typeof outlook === "string" && outlook.trim() ? outlook : null;
         const noPace = current && !exhausted && (outlook_state === "no_pace" || outlook_state === "learning");
         const dailyBudget = current && !exhausted && Number.isFinite(daily_budget_percent)
           && daily_budget_percent > 0 && daily_budget_percent <= 100
           ? `${daily_budget_percent.toLocaleString("en-US", {maximumFractionDigits: 1})}%` : null;
-        const outlookText = forecast ? (provisional ? `Early estimate: ${forecast}` : forecast)
-          : state === "stale" ? "Stale quota data"
+        const outlookText = forecast ?? (state === "stale" ? "Stale quota data"
           : expired ? "Waiting for a new quota window"
           : exhausted ? "Quota exhausted"
           : noPace ? (dailyBudget ? `Daily budget: ${dailyBudget} / day` : "No pace estimate")
-          : "Unavailable";
+          : "Unavailable");
 
         panel.hidden = state === "not_applicable";
         const lastKnown = state === "stale" || expired;
@@ -2518,9 +2518,9 @@
         resetCountdown.textContent = current && typeof reset === "string" && reset ? reset
           : expired ? "Reached" : state === "ok" && hasRemaining ? "Not scheduled" : "Unavailable";
         if (outlookValue.textContent !== outlookText) outlookValue.textContent = outlookText;
-        outlookValue.setAttribute("data-tone", forecast && !provisional && Number.isInteger(outlook_minutes)
-          ? (outlook_minutes > 0 ? "spare" : "short") : "neutral");
-        const note = forecast ? (provisional ? provisionalHint : signHint)
+        outlookValue.setAttribute("data-tone", forecast && Number.isInteger(outlook_minutes)
+          ? (outlook_minutes < 0 ? "short" : outlook_minutes === 0 ? "tight" : "spare") : "neutral");
+        const note = forecast ? signHint
           : noPace ? (dailyBudget ? "Share of your full weekly quota to use per day until reset."
             : "No measured quota drop to forecast from yet.") : "";
         const budgetNote = dailyBudget && !noPace ? `Daily budget: ${dailyBudget} of weekly allowance per day.` : "";

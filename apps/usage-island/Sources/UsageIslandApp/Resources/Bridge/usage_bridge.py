@@ -223,12 +223,10 @@ def reset_credit_payload(subscription: object, *, scope: str) -> dict | None:
 
 def weekly_outlook_payload(view: dict) -> dict | None:
     state = view["outlook_state"]
-    if state not in {"ready", "provisional", "no_pace"}:
+    if state not in {"ready", "no_pace"}:
         return None
     result = dict(resets_at=view["resets_at"], minutes=view["outlook_minutes"], value=view["outlook"])
-    if state == "provisional":
-        result["provisional"] = True
-    elif state == "no_pace" and view["daily_budget_percent"] is not None:
+    if state == "no_pace" and view["daily_budget_percent"] is not None:
         result["daily_budget_percent"] = view["daily_budget_percent"]
     return result
 
