@@ -35,10 +35,10 @@ cache supplies no outlook.
 
 Look for **Weekly outlook** (`usage-details-metric-weekly-outlook`) showing
 **✅ On pace** beside `1d 20h 40m` in the baseline expanded capture, with the
-duration aligned to the Weekly reset countdown. The note reads
-"Estimated time from reset to runout." The first-reading outlook capture should
-show **⚠️ At risk** beside `-21h 38m`, both in red, with the note
-"Estimated time from runout to reset." Neither note repeats the duration.
+duration aligned to the Weekly reset countdown. The first-reading outlook
+capture should show **⚠️ At risk** beside `-21h 38m`, both in red. Both states
+use the same note, "Estimated time from reset to runout." The note does not
+repeat the duration.
 The untouched window should show **📅 Daily budget** near `47.1% / day` with no
 forecast.
 In the warnings capture it should show **🕒 Stale quota** with no duration,

@@ -109,10 +109,7 @@ public struct WeeklyOutlook: Codable, Equatable, Sendable {
             return dailyBudgetLabel == nil ? "No measured quota drop to forecast from yet."
                 : "Share of your full weekly quota to use per day until reset."
         }
-        if minutes > 0 {
-            return "Estimated time from reset to runout."
-        }
-        return minutes < 0 ? "Estimated time from runout to reset." : "No clear buffer at your recent pace."
+        return minutes == 0 ? "No clear buffer at your recent pace." : "Estimated time from reset to runout."
     }
 }
 
